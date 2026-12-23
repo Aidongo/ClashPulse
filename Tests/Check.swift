@@ -6,6 +6,9 @@ import Foundation
     static let other = Location(ip:"198.51.100.8",region:"SG")
     static let route = Route(node:"东京 03",rule:"Example")
     static func main() throws {
+        if CommandLine.arguments.contains("--burst-regressions") { burstRegressions(); return }
+        burstRegressions()
+        try routing()
         try paths()
         try trace()
         detection()

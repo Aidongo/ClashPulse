@@ -17,6 +17,7 @@ enum Ink {
     static let main = Color(hex:0xF2F3F5), sub = Color(hex:0x9A9EA6), weak = Color(hex:0x777C85)
     static let axis = Color(hex:0x8E939C), purple = Color(hex:0x7D87F2)
     static let local = Color(hex:0x8B9099), bar = Color(hex:0x5B6068), upload = Color(hex:0x7F848D)
+    static let amber = Color(hex:0xE3B557)
     static let line = Color.white.opacity(0.07)
 }
 
@@ -27,6 +28,36 @@ extension View {
     func panel(_ radius: Double = 10) -> some View {
         background(Ink.panel,in:RoundedRectangle(cornerRadius:radius))
             .overlay(RoundedRectangle(cornerRadius:radius).strokeBorder(.white.opacity(0.1),lineWidth:1))
+    }
+}
+
+struct GroupGlyph: View {
+    var body: some View {
+        Canvas { context,size in
+            func point(_ x: Double,_ y: Double) -> CGPoint { CGPoint(x:x*size.width,y:y*size.height) }
+            var path = Path()
+            path.move(to:point(0.5,0.08)); path.addLine(to:point(0.95,0.30))
+            path.addLine(to:point(0.5,0.52)); path.addLine(to:point(0.05,0.30)); path.closeSubpath()
+            for y in [0.47,0.64] {
+                path.move(to:point(0.05,y)); path.addLine(to:point(0.5,y+0.22)); path.addLine(to:point(0.95,y))
+            }
+            context.stroke(path,with:.foreground,style:StrokeStyle(lineWidth:size.width/13,lineCap:.round,lineJoin:.round))
+        }.accessibilityLabel("组")
+    }
+}
+
+struct PulseToggle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack {
+                configuration.label
+                Spacer(minLength:8)
+                Capsule().fill(configuration.isOn ? Ink.purple : Color.white.opacity(0.13))
+                    .frame(width:30,height:18).overlay(alignment:configuration.isOn ? .trailing : .leading) {
+                        Circle().fill(.white).frame(width:14,height:14).padding(2)
+                    }
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityValue(configuration.isOn ? "开" : "关")
     }
 }
 
@@ -287,5 +318,36 @@ struct Portion: View {
                 Capsule().fill(color).frame(width:Double(g.size.width)*min(1,max(0,fraction)))
             }
         }
+    }
+}
+
+
+struct AddressText: View {
+    let text: String
+    var width = 105.0
+    var color = Ink.sub
+    var body: some View {
+        let long = text.count > 18
+        let middle = text.index(text.startIndex,offsetBy:(text.count+1)/2)
+        let display = long ? String(text[..<middle])+"\n"+String(text[middle...]) : text
+        Text(display).font(.system(size:long ? (width < 140 ? 9 : 11) : 12)).monospacedDigit()
+            .foregroundStyle(color).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.trailing)
+            .frame(width:width,height:long ? 30 : 18,alignment:.trailing).help(text)
+    }
+}
+
+#if INTERACTION
+struct ColumnBounds: PreferenceKey {
+    static var defaultValue = [String:CGRect]()
+    static func reduce(value: inout [String:CGRect],nextValue: () -> [String:CGRect]) { value.merge(nextValue(),uniquingKeysWith:{ _,b in b }) }
+}
+#endif
+extension View {
+    func measureColumn(_ name: String) -> some View {
+        #if INTERACTION
+        background(GeometryReader { g in Color.clear.preference(key:ColumnBounds.self,value:[name:g.frame(in:.named("columns"))]) })
+        #else
+        self
+        #endif
     }
 }

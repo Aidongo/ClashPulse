@@ -141,6 +141,10 @@ struct AddWatch: View {
                 }
             }.padding(.horizontal,16).frame(height:42)
             Rectangle().fill(Ink.line).frame(height:1)
+            Button { model.newGroup() } label: {
+                HStack(spacing:8) { GroupGlyph().frame(width:18,height:18); Text("新建组") }.face(13.5,.medium,Ink.main)
+                    .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,16).frame(height:32)
+            }.accessibilityLabel("新建组")
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing:0) {

@@ -12,8 +12,9 @@ struct SourcesForProbe {
     var activeWatches = [Subject:Set<String>]()
 
     init(rows: [Line], watches: [Watch], focus: Focus?, detail: Line?) {
-        let domains = watches.compactMap(\.id.host)
-        let apps = Set(watches.compactMap { $0.id.host == nil ? $0.id.name : nil })
+        let subjects = watches.flatMap { $0.isGroup ? $0.members ?? [] : [$0.id] }
+        let domains = subjects.compactMap(\.host)
+        let apps = Set(subjects.compactMap { if case .app(let name) = $0 { return name }; return nil })
         var active = Set<String>()
         for row in rows {
             let c = row.connection, node = c.node, host = c.host
@@ -21,7 +22,9 @@ struct SourcesForProbe {
             if node == direct { directHosts.insert(host); continue }
             guard !node.hasPrefix("REJECT"), c.chains?.first != nil else { continue }
             if focus?.matches(c) == true { targets.insert(node) }
-            if domains.contains(host) {
+            let matchingGroups = watches.filter { $0.isGroup && $0.matches(c) }
+            for watch in matchingGroups { activeWatches[watch.id,default:[]].insert(node); targets.insert(node) }
+            if domains.contains(host) || matchingGroups.contains(where: { ($0.members ?? []).contains { $0.host.map { host == $0 || host.hasSuffix("."+$0) } ?? false } }) {
                 activeWatches[.host(host),default:[]].insert(node)
                 targets.insert(node)
                 if watched[node]?.contains(host) != true { watched[node,default:[]].append(host) }
@@ -52,6 +55,7 @@ struct Detection {
     // Fixed public Cloudflare service, independent of any local configuration.
     static let publicTraceHost = ["www", "cloudflare", "com"].joined(separator:".")
     let initial: String?
+    var interval = 300.0
     var refreshed: Double?
     var tried = Set<String>()
     var triedForNode = [String:Set<String>]()
@@ -79,7 +83,7 @@ struct Detection {
     }
 
     private mutating func refresh(at time: Double, sources: SourcesForProbe) {
-        guard refreshed == nil || time-(refreshed ?? time) >= 300 else { return }
+        guard refreshed == nil || time-(refreshed ?? time) >= interval else { return }
         if refreshed != nil {
             quietWatches = previousWatches
             quietDormant = dormant
@@ -113,7 +117,7 @@ struct Detection {
         if pending.values.contains(node) { return true }
         return initial.map { queue.busy($0) && evidence.samples(node).isEmpty } ?? false
     }
-    mutating func take(_ sources: SourcesForProbe, at time: Double) -> [String] {
+    mutating func take(_ sources: SourcesForProbe, at time: Double, allowInitial: Bool = true) -> [String] {
         refresh(at:time,sources:sources)
         for (watch,nodes) in quietWatches {
             quietWatches[watch] = nodes.intersection(sources.activeWatches[watch] ?? [])
@@ -132,7 +136,7 @@ struct Detection {
             if let old = lastTargets[host], !nodes.isSubset(of:old) { tried.remove(host) }
             lastTargets[host] = nodes
         }
-        if let initial, !sources.directHosts.contains(initial),
+        if allowInitial, let initial, !sources.directHosts.contains(initial),
            !tried.contains(initial) || queue.active.contains(initial) {
             queue.enqueue(initial)
             let jobs = queue.take(at:time,allowed:[initial])

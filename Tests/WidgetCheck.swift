@@ -41,6 +41,7 @@ extension Check {
     }
 
     static func widget() throws {
+        try sharedLedger()
         quarterHours(Calendar.current.dateInterval(of:.day,for:Date())!)
         var cal = Calendar(identifier:.gregorian)
         cal.timeZone = TimeZone(secondsFromGMT:0)!
@@ -76,7 +77,7 @@ extension Check {
         let dict = try PropertyListSerialization.propertyList(from:bytes,format:nil) as! [String:Any]
         precondition(Set(dict.keys) == ["timestamp","down","up","intervals"])
         let slices = dict["intervals"] as! [[String:Any]]
-        precondition(Set(slices[0].keys) == ["start","end","bytes"])
+        precondition(Set(slices[0].keys) == ["start","end","bytes","down","up"])
         print("PASS ledgerStore reload numericSchema")
 
         let start = Calendar.current.startOfDay(for:Date())
@@ -111,6 +112,12 @@ extension Check {
         changed.connections![0].chains = ["Other"]
         let moved = Activity.snapshot(changed,day:split,watches:persisted)
         precondition(moved.items[0].codes == [""] && moved.items[0].previous == nil)
+        var uncertain = watch
+        uncertain.route = SavedRoute(status:.same,actual:[ActualExit(node:route.node)],wrong:[])
+        let uncertainCard = Activity.snapshot(sample,day:split,watches:[uncertain])
+        precondition(uncertainCard.items[0].codes == [""])
+        uncertain.route = SavedRoute(status:.idle,actual:[ActualExit(node:route.node,location:ip)],wrong:[])
+        precondition(Activity.snapshot(sample,day:split,watches:[uncertain]).items[0].inactive)
         let blank = Activity.snapshot(sample,day:split,watches:[])
         precondition(blank.items.isEmpty && blank.regions.count == 2 && blank.regions.last?.code == direct)
         for target in [Destination.refresh,.dashboard,.watch(watch.linkToken)] {
@@ -121,5 +128,46 @@ extension Check {
         precondition(Destination.watch(watch.linkToken).focus(in:[]) == nil)
         precondition(Destination.dashboard.focus(in:persisted) == nil)
         print("PASS legacyWatch exactNode nodeChange direct fallbackRegions dashboard watchLink refreshLink")
+    }
+
+    static func sharedLedger() throws {
+        let folder = URL(fileURLWithPath:".build/shared-ledger-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let host = LedgerStore(folder:folder.appendingPathComponent("host"))
+        let widget = LedgerStore(folder:folder.appendingPathComponent("widget"))
+        let date = Calendar.current.startOfDay(for:Date()).addingTimeInterval(3600)
+        func sample(_ d: Double,_ u: Double) -> Sample { Sample(downloadTotal:d,uploadTotal:u) }
+        var ledger = Ledger(); ledger.ledgerID = "test-generation"; ledger.running = true
+        _ = ledger.update(sample(100,20),at:date)
+        let saved = ledger.update(sample(300,80),at:date.addingTimeInterval(30))
+        precondition(saved.download == 200 && saved.upload == 60 && saved.total == 260)
+        try host.save(ledger)
+        let current = sample(420,110), now = date.addingTimeInterval(60)
+        var dashboard = host.load()!
+        let expected = dashboard.update(current,at:now)
+        let projected = try widget.refresh(fetch:{current},now:{now},shared:host).1
+        precondition(projected.download == expected.download && projected.upload == expected.upload && projected.total == expected.total)
+        precondition(widget.load() == nil && host.load()?.timestamp == date.addingTimeInterval(30))
+        ledger.running = false; try host.save(ledger)
+        let continued = try widget.refresh(fetch:{current},now:{now},shared:host).1
+        precondition(continued.total == expected.total && widget.load()?.ledgerID == ledger.ledgerID)
+        let later = try widget.refresh(fetch:{sample(500,130)},now:{now.addingTimeInterval(30)},shared:host).1
+        precondition(later.total == expected.total+100)
+        // Reopening uses the host baseline and current counters, not the widget container.
+        var reopened = host.load()!; reopened.running = true
+        let reopenedDay = reopened.update(sample(500,130),at:now.addingTimeInterval(30))
+        precondition(reopenedDay.total == later.total)
+        try host.save(reopened)
+        var cleared = Ledger(); cleared.ledgerID = "cleared-generation"; cleared.running = true; cleared.clearedAt = now.addingTimeInterval(40)
+        _ = cleared.update(sample(520,130),at:now.addingTimeInterval(40)); try host.save(cleared)
+        let clearedDay = try widget.refresh(fetch:{sample(540,140)},now:{now.addingTimeInterval(50)},shared:host).1
+        precondition(clearedDay.total == 30 && widget.load() == nil)
+        let receipt = LocalStore(folder:widget.folder).read("receipt.plist",as:LedgerReceipt.self)!
+        precondition(receipt.source == "main" && receipt.ledgerID == "cleared-generation")
+        let attrs = try FileManager.default.attributesOfItem(atPath:host.folder.path)
+        let file = try FileManager.default.attributesOfItem(atPath:host.folder.appendingPathComponent("usage.plist").path)
+        precondition((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o700)
+        precondition((file[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        print("PASS A1 A12 shared-host projection down+up widget-only-continuation reopen generation-clear receipt 0700/0600")
     }
 }

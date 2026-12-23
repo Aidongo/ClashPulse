@@ -48,6 +48,11 @@ struct Dashboard: View {
                 .accessibilityLabel(model.details ? "返回看板" : "连接明细")
                 .help(model.details ? "返回看板 (Esc)" : "连接明细")
                 .position(x:l.width-41,y:26)
+                if let watch = model.editing {
+                    Color.black.opacity(0.35).contentShape(Rectangle()).onTapGesture { model.editing = nil }
+                    GroupEditor(model:model,watch:watch,maxHeight:l.height-64)
+                        .position(x:min(l.width-196,max(196,l.width*0.333)),y:l.height/2)
+                }
                 if model.adding {
                     Color.clear.contentShape(Rectangle()).onTapGesture { model.adding = false }
                     AddWatch(model:model).offset(x:l.addOrigin.x,y:l.addOrigin.y)
@@ -66,7 +71,8 @@ struct Dashboard: View {
         let t = model.traffic
         let point = model.selectedPoint
         let focus = model.focus
-        let groups = t.groups(including:model.inactiveRoute?.node,frozen:model.frozen,slots:l.slots)
+        let expected: String? = { if case .node(let n) = model.detailWatch?.expected { return n }; return nil }()
+        let groups = t.groups(including:expected ?? model.inactiveRoute?.node,frozen:model.frozen,slots:l.slots)
         let gap = l.gap(groups.count)
         let rowWidth = l.rowWidth(groups.count)
         let titleWidth = l.span-rowWidth-20
@@ -91,6 +97,9 @@ struct Dashboard: View {
             headline(t,speed:point?.value(focus) ?? Pair(),compact:titleWidth < 300)
                 .frame(width:titleWidth,height:60,alignment:.leading)
                 .offset(x:32,y:72)
+            if focus == nil {
+                Today(day:model.day,compact:l.width < 900).offset(x:32,y:140)
+            }
             HStack(alignment:.top,spacing:gap) {
                 ForEach(groups) { group in node(group,point:point,countWidth:l.countWidth(groups.count)) }
             }.frame(width:rowWidth,alignment:.trailing).offset(x:l.width-32-rowWidth,y:66)
@@ -110,6 +119,7 @@ struct Dashboard: View {
             }
         } else {
             HStack(spacing:compact ? 8 : 13) {
+                if model.detailWatch?.isGroup == true { GroupGlyph().foregroundStyle(Ink.sub).frame(width:26,height:26) }
                 if let app = model.focus?.app {
                     AppIcon(name:t.displayName(app),path:t.icons[app],size:32)
                 }
@@ -149,6 +159,7 @@ struct Dashboard: View {
         let rejected = (point != nil ? point?.rejected : model.traffic.rejected).map { "\($0) 次" } ?? ""
         let speed = volume(data.down,speed:true)
         let latency = model.timeCursor == nil ? model.delayText(group) : ""
+        let wrong = model.detailWatch.flatMap { model.routing.results[$0.id] }?.wrong.first { group.names.contains($0.node) }
         let help = group.names.map { node in
             let value = focus == nil ? (model.timeCursor == nil ? model.delayText(node) : "") : model.exit(host:nil,node:node).help
             return node+" "+value
@@ -157,7 +168,11 @@ struct Dashboard: View {
             VStack(alignment:.leading,spacing:0) {
                 HStack(spacing:8) {
                     Flag(code:group.other ? "" : model.evidence.region(name),size:16)
-                    Text(title).face(13.5,.semibold,Ink.main)
+                    Text(title).face(13.5,.semibold,Ink.main).help(title)
+                    if let watch = model.detailWatch {
+                        if wrong != nil { Text("走错").face(10,.medium,Ink.amber).measureColumn("node:"+name+":wrong") }
+                        else if case .node(let expected) = watch.expected, group.names.contains(expected) { Text("应走").face(10).measureColumn("node:"+name+":expected") }
+                    }
                 }.frame(height:20)
                 if online && active {
                     HStack(spacing:4) {
@@ -165,12 +180,14 @@ struct Dashboard: View {
                             Text(rejected).face(13,.regular,Ink.main)
                         } else if let focus {
                             let rows = model.traffic.rows.filter { focus.matches($0.connection) && group.focus.matches($0.connection) }
-                            let result = model.focusExit(rows,grouped:group.other)
-                            if !result.region.isEmpty { Flag(code:result.region,size:16) }
+                            let result = group.other && wrong != nil
+                                ? FocusExit([wrong!.location.map(Exit.measured) ?? (wrong!.node == direct ? .local : .unknown("出口尚未实测"))],grouped:true)
+                                : model.focusExit(rows,grouped:group.other)
+                            if !result.region.isEmpty { Flag(code:result.region,size:16).measureColumn("node:"+name+":region:"+result.region) }
                             Text(result.label).face(13,.regular,Ink.main)
-                                .minimumScaleFactor(group.other ? 0.62 : 0.85).help(result.help)
+                                .minimumScaleFactor(group.other ? 0.62 : 0.85).help(result.help).measureColumn("node:"+name+":address:"+result.label)
                             Spacer(minLength:0)
-                            Text("\(data.count) 条").face(13,.regular,Ink.weak).fixedSize()
+                            Text("\(data.count) 条").face(13,.regular,Ink.weak).fixedSize().measureColumn("node:"+name+":count")
                         } else {
                             Text(speed).face(13,.regular,Ink.main).minimumScaleFactor(0.85)
                             Spacer(minLength:0)
@@ -179,11 +196,11 @@ struct Dashboard: View {
                     }.frame(height:18).padding(.top,6)
                     if !blocked {
                         Portion(fraction:data.fraction(of:point?.value(focus).down ?? 0),
-                                color:name == direct ? Ink.bar : Ink.purple)
-                            .frame(height:3).padding(.top,8)
+                                color:wrong != nil ? Ink.amber : name == direct ? Ink.bar : Ink.purple)
+                            .frame(height:3).padding(.top,8).measureColumn("node:"+name+":bar")
                     }
                 }
-            }.frame(width:blocked ? countWidth : 126,height:55,alignment:.topLeading).contentShape(Rectangle())
+            }.frame(width:blocked ? countWidth : 126,height:55,alignment:.topLeading).contentShape(Rectangle()).measureColumn("node:"+name+":column")
         }.help(help).accessibilityLabel(title)
             .accessibilityValue(blocked ? rejected : speed+" "+latency)
             .allowsHitTesting(online && !blocked)
@@ -202,7 +219,7 @@ struct Lower: View {
             VStack(spacing:0) {
                 HStack {
                     Text("关注")
-                    if model.saveFailed { Text("未能保存关注") }
+                    if model.saveFailed { Text("未能保存数据") }
                     Spacer()
                     Button { model.showAdd() } label: {
                         Image(systemName:"plus").font(.system(size:14)).foregroundColor(Ink.sub).frame(width:20,height:20)
@@ -216,12 +233,14 @@ struct Lower: View {
                         VStack(spacing:0) {
                             ForEach(model.watches) { watch in watchRow(watch) }
                         }
-                    }.scrollIndicators(.never)
+                    }.scrollIndicators(.never).padding(.bottom,16)
                 }
                 Spacer(minLength:0)
             }.padding(.horizontal,20).padding(.top,16).frame(width:(layout.width-1)/2)
             Rectangle().fill(Ink.line).frame(width:1)
-            VStack(alignment:.leading,spacing:0) {
+            Group {
+                if let watch = model.detailWatch { GroupDetails(model:model,watch:watch) }
+                else { VStack(alignment:.leading,spacing:0) {
                 Text("应用").face(12,.regular,Ink.weak).padding(.leading,12).frame(height:20).padding(.bottom,8)
                 ForEach(top,id:\.key) { app,usage in
                     let key = Focus.item(.app(app))
@@ -245,23 +264,30 @@ struct Lower: View {
                     }.help(title).accessibilityLabel(title+" "+volume(usage.total)).modifier(Highlight(model:model,key:key))
                 }
                 Spacer(minLength:0)
-            }.padding(.horizontal,20).padding(.top,16).frame(width:(layout.width-1)/2,alignment:.leading)
+            }.padding(.horizontal,20).padding(.top,16) }
+            }.frame(width:(layout.width-1)/2,alignment:.leading)
         }.overlay(alignment:.top) { Rectangle().fill(Ink.line).frame(height:1) }
             .contentShape(Rectangle()).onTapGesture { model.focus = nil }
     }
     func watchRow(_ watch: Watch) -> some View {
         let id = watch.id
-        let title = model.traffic.title(id)
+        let title = watch.isGroup ? watch.title : model.traffic.title(id)
         let results = model.exits(id).map(\.1)
         return Button { model.select(.item(id),acknowledge:true) } label: {
             HStack(spacing:10) {
-                if id.host != nil { Flag(code:"").frame(width:22).help(title) }
+                if watch.isGroup { GroupGlyph().foregroundStyle(Ink.sub).frame(width:18,height:18).measureColumn("groupGlyph").frame(width:22,height:22) }
+                else if id.host != nil { Flag(code:"").frame(width:22).help(title) }
                 else { AppIcon(name:title,path:model.traffic.icons[id.name]) }
                 Text(title).face(14,.semibold,Ink.main).frame(maxWidth:.infinity,alignment:.leading).help(title)
-                ExitLabel(results:results,previous:watch.change).fixedSize(horizontal:true,vertical:false)
-                    .opacity(model.nodes(id).isEmpty && !results.contains(.pending) ? 0.48 : 1)
+                if watch.expected != nil, let result = model.routing.results[id] {
+                    RouteBadge(watch:watch,result:result,compact:layout.width < 900).frame(maxWidth:layout.width < 900 ? 216 : 300,alignment:.trailing).layoutPriority(1).opacity(result.dim ? 0.48 : 1)
+                } else {
+                    ExitLabel(results:results,previous:watch.change,columnKey:watch.linkToken).fixedSize(horizontal:true,vertical:false)
+                        .opacity(model.nodes(id).isEmpty && !results.contains(.pending) ? 0.48 : 1)
+                }
             }.padding(.horizontal,12).frame(height:34).contentShape(Rectangle())
         }.modifier(Highlight(model:model,key:.item(id))).contextMenu {
+            Button("编辑") { model.edit(watch) }
             Button("重新检测") { model.recheck(id) }
             Button("取消关注") { model.remove(id) }
         }
@@ -281,6 +307,7 @@ struct ExitLabel: View {
     let results: [Exit]
     var previous: Location?
     var aligned = true
+    var columnKey = ""
     private let amber = Color(hex:0xE3B557)
     var body: some View {
         let known = results.filter { $0.location != nil || $0 == .local }
@@ -308,16 +335,11 @@ struct ExitLabel: View {
                     }
                 }
             }
+            .frame(width:aligned ? 32 : nil,alignment:.trailing).measureColumn(columnKey+":flag")
             let color = (previous != nil && !known.isEmpty) || !aligned ? Ink.main : Ink.sub
-            if aligned && label.count >= 18 {
-                Text(label).font(.system(size:12)).monospacedDigit().foregroundColor(color)
-                    .lineLimit(2).minimumScaleFactor(0.72).multilineTextAlignment(.trailing)
-                    .frame(width:148,height:32,alignment:.trailing)
-            } else {
-                Text(label).face(13,.regular,color)
-                    .frame(minWidth:aligned ? 105 : nil,alignment:.trailing)
-                    .fixedSize(horizontal:aligned,vertical:false)
-            }
+            if aligned {
+                AddressText(text:label,color:color).measureColumn(columnKey+":ip")
+            } else { Text(label).face(13,.regular,color) }
         }.help(help).accessibilityElement(children:.combine).accessibilityHint(help)
     }
 }
@@ -341,7 +363,7 @@ struct ExitLabel: View {
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with:event)
         let model = rootView.model
-        guard !model.details, !model.adding, model.traffic.online else { return }
+        guard !model.details, !model.adding, model.editing == nil, model.traffic.online else { return }
         let xy = convert(event.locationInWindow,from:nil)
         let l = Layout(width:bounds.width,height:bounds.height)
         let x = Double(xy.x), y = Double(isFlipped ? xy.y : bounds.height-xy.y)

@@ -12,6 +12,9 @@ struct Activity {
         let codes: [String]
         let previous: String?
         let id: String
+        var group = false
+        var wrong = false
+        var inactive = false
     }
     var day: DayUsage
     var offline: Bool
@@ -42,17 +45,30 @@ struct Activity {
             if $0.code == direct || $1.code == direct { return $1.code == direct && $0.code != direct }
             return $0.count == $1.count ? $0.code < $1.code : $0.count > $1.count
         }
-        let items = watches.prefix(4).map { watch -> Item in
-            let active = rows.filter(watch.id.matches)
+        let items = watches.map { watch -> Item in
+            let active = rows.filter(watch.matches).filter { !$0.node.hasPrefix("REJECT") }
             let nodes = Set(active.map(\.node))
-            let codes = nodes.sorted().map { node in
-                node == direct ? direct : watch.recorded(node)?.region ?? ""
-            }
+            let saved = watch.route
+            let savedNodes = Set(saved?.actual.map(\.node) ?? [])
+            let valid = !savedNodes.isEmpty && savedNodes.isSubset(of:nodes)
+            let wrong = watch.expected != nil && !(saved?.wrong.isEmpty ?? true) && (valid || nodes.isEmpty)
+            let codes: [String]
+            if saved?.status == .missing || saved?.status == .unverified { codes = [] }
+            else if nodes.isEmpty { codes = saved?.actual.map(\.region) ?? watch.last.map(\.region) }
+            else if valid { codes = saved?.actual.map(\.region) ?? [] }
+            else { codes = nodes.sorted().map { $0 == direct ? direct : watch.recorded($0)?.region ?? "" } }
             let matching = !nodes.isEmpty && nodes == Set(watch.nodes ?? [])
-            let name = watch.id.host ?? active.first?.displayProcess ?? AppDisplay.name(watch.id.name,path:nil)
-            return Item(name:name,application:watch.id.host == nil,icon:active.first?.appPath,
-                        codes:codes,previous:matching ? watch.change?.region : nil,id:watch.linkToken)
-        }
+            let name = watch.isGroup ? watch.title : watch.id.host ?? active.first?.displayProcess ?? AppDisplay.name(watch.id.name,path:nil)
+            let previous: String?
+            if wrong {
+                if case .node(let node) = watch.expected { previous = Region.code(node) }
+                else { previous = watch.reference?.first?.region ?? "" }
+            } else { previous = watch.expected == nil && matching ? watch.change?.region : nil }
+            return Item(name:name,application:!watch.isGroup && watch.id.host == nil,icon:active.first?.appPath,
+                        codes:codes,previous:previous,id:watch.linkToken,group:watch.isGroup,wrong:wrong,inactive:nodes.isEmpty || saved?.status == .idle || saved?.status == .unavailable)
+        }.enumerated().sorted { a,b in
+            a.element.wrong == b.element.wrong ? a.offset < b.offset : a.element.wrong
+        }.prefix(4).map(\.element)
         return Self(day:day,offline:sample == nil,regions:regions,items:items)
     }
 
@@ -72,16 +88,16 @@ struct Activity {
             weights.append(floor+0.45*peak(9.6,0.42)+0.91*peak(11.4,0.47)+0.32*peak(13.1,0.29)+0.42*peak(14.6,0.53))
         }
         let duration = now.timeIntervalSince(day.start)/Double(weights.count)
-        let scale = 4.8*1024*megabyte/weights.reduce(0,+)
+        let scale = (4.2*1024+610)*megabyte/weights.reduce(0,+)
         for i in weights.indices {
             let a = day.start.addingTimeInterval(duration*Double(i))
-            segments.append(IntervalUsage(start:a,end:a.addingTimeInterval(duration),bytes:weights[i]*scale))
+            segments.append(IntervalUsage(start:a,end:a.addingTimeInterval(duration),down:weights[i]*scale*(4.2*1024/(4.2*1024+610)),up:weights[i]*scale*(610/(4.2*1024+610))))
         }
         let usage = DayUsage(day:day,intervals:segments,first:day.start,last:now)
         return Activity(day:usage,offline:false,regions:[
-            RegionCount(code:"JP",count:28),RegionCount(code:"SG",count:11),RegionCount(code:direct,count:9)
+            RegionCount(code:"JP",count:28),RegionCount(code:"US",count:11),RegionCount(code:direct,count:9)
         ],items:[
-            Item(name:"chat.example",application:false,icon:nil,codes:["JP"],previous:"SG",id:"a"),
+            Item(name:"GPT",application:false,icon:nil,codes:["US"],previous:"JP",id:"a",group:true,wrong:true),
             Item(name:AppDisplay.name("Terminal",path:nil),application:true,icon:"/System/Applications/Utilities/Terminal.app",codes:["JP"],previous:nil,id:"b"),
             Item(name:"git.example",application:false,icon:nil,codes:[direct],previous:nil,id:"c"),
             Item(name:AppDisplay.name("Music",path:nil),application:true,icon:"/System/Applications/Music.app",codes:[direct],previous:nil,id:"d")

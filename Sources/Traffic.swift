@@ -40,6 +40,8 @@ struct Point {
     var nodeBytes = [String:Double]()
     var counts = [String:Int]()
     var shares = [Subject:[String:Share]]()
+    var wrong = Set<Subject>()
+    var date: Date?
 
     func share(_ group: NodeGroup, focus: Focus?) -> Share {
         var sum = Share()
@@ -155,9 +157,10 @@ struct Traffic {
     var rows = [Line](), closed = [Line]()
     var apps = [String:Usage]()
     var icons = [String:String]()
+    var groupNames = [String:String]()
     private var bundlePaths = [String:String]()
     func displayName(_ app: String) -> String { AppDisplay.name(app,path:bundlePaths[app] ?? icons[app]) }
-    func title(_ id: Subject) -> String { id.host ?? displayName(id.name) }
+    func title(_ id: Subject) -> String { groupNames[id.name] ?? id.host ?? displayName(id.name) }
     var order = [String]()
     var activeNodes = Set<String>()
     private var lastSample: Double?
@@ -171,14 +174,14 @@ struct Traffic {
     func groups(including extra: String?, frozen: [String]? = nil, slots: Int = 4) -> [NodeGroup] {
         var order = frozen ?? self.order
         if let extra, extra != direct, !extra.hasPrefix("REJECT") {
-            order.removeAll { $0 == extra }
-            order.insert(extra,at:0)
+            if !order.contains(extra) { order.insert(extra,at:min(1,order.count)) }
         }
         let limit = order.count > min(3,slots) ? slots-1 : order.count
         var nodes = order.prefix(limit).map { NodeGroup(names:[$0]) }
         if order.count > limit { nodes.append(NodeGroup(names:Array(order.dropFirst(limit)),other:true)) }
         return nodes + [NodeGroup(names:[direct]),NodeGroup(names:["REJECT"])]
     }
+    mutating func resume() { meter = Meter() }
     mutating func hits(_ count: Int?) {
         guard let count else { rejected = nil; return }
         if baseline == nil || count < baseline! { baseline = count }
@@ -198,6 +201,7 @@ struct Traffic {
         var next = [Line]()
         var seen = Set<String>()
         var point = Point(time:time,segment:segment,total:tick.rate ?? Pair(),rejected:rejected)
+        point.date = date
         var nodes = Set<String>(), leaders = [String:[String:Double]]()
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime,.withFractionalSeconds]
@@ -214,7 +218,7 @@ struct Traffic {
             if let bundle = c.bundlePath { bundlePaths[app] = bundle }
             if let path = c.appPath, path.hasSuffix(".app") || icons[app] == nil { icons[app] = path }
             point.counts[node,default:0] += 1
-            for id in [Subject.app(app),.host(c.host)] {
+            for id in [Subject.app(app),.host(c.host)] + c.groupIDs.map(Subject.group) {
                 point.shares[id,default:[:]][node,default:Share()].count += 1
                 point.shares[id,default:[:]][node,default:Share()].down += speed.down
             }
@@ -223,8 +227,10 @@ struct Traffic {
             if node == direct { apps[app,default:Usage()].local += bytes.total }
             else { apps[app,default:Usage()].proxy += bytes.total }
             point.values[.item(.app(app)),default:Pair()] = point.values[.item(.app(app)),default:Pair()] + speed
-            let hostKey = Focus.item(.host(c.host))
-            point.values[hostKey,default:Pair()] = point.values[hostKey,default:Pair()] + speed
+            for id in [Subject.host(c.host)] + c.groupIDs.map(Subject.group) {
+                let key = Focus.item(id)
+                point.values[key,default:Pair()] = point.values[key,default:Pair()] + speed
+            }
             let key = Focus.nodes([node])
             point.values[key,default:Pair()] = point.values[key,default:Pair()] + speed
             leaders[app,default:[:]][node,default:0] += speed.down
@@ -276,5 +282,14 @@ extension Destination {
     func focus(in watches: [Watch]) -> Focus? {
         guard case .watch(let token) = self, let watch = watches.first(where:{ $0.linkToken == token }) else { return nil }
         return .item(watch.id)
+    }
+}
+
+struct ProxyCatalog: Decodable {
+    struct Entry: Decodable { let type: String?; let all: [String]? }
+    let proxies: [String:Entry]
+    var names: Set<String> {
+        let groups = Set(["selector","urltest","fallback","loadbalance","reject","pass","compatible"])
+        return Set(proxies.filter { $0.value.all == nil && !groups.contains($0.value.type?.lowercased() ?? "") && !$0.key.hasPrefix("REJECT") }.keys).union([direct])
     }
 }

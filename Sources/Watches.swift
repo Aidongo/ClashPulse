@@ -31,6 +31,7 @@ struct Location: Codable, Hashable {
         guard fields["h"]?.lowercased() == host, let ip = fields["ip"], !ip.utf8.contains(0),
               inet_pton(AF_INET,ip,&addr) == 1 || inet_pton(AF_INET6,ip,&addr) == 1 else { return nil }
         let region = fields["loc"] ?? ""
+        guard let ip = normalizedIP(ip) else { return nil }
         return Self(ip:ip,region:Region.valid.contains(region) ? region : "")
     }
 }
@@ -58,10 +59,16 @@ enum Exit: Equatable {
 }
 
 enum Subject: Codable, Hashable {
-    case app(String), host(String)
-    var name: String { switch self { case .app(let n),.host(let n): return n } }
+    case app(String), host(String), group(String)
+    var name: String { switch self { case .app(let n),.host(let n),.group(let n): return n } }
     var host: String? { if case .host(let n) = self { return n }; return nil }
-    func matches(_ c: Connection) -> Bool { host == nil ? c.process == name : c.host == name }
+    func matches(_ c: Connection) -> Bool {
+        switch self {
+        case .app(let app): return c.process == app
+        case .host(let host): return c.host == host
+        case .group(let key): return c.groupIDs.contains(key)
+        }
+    }
 }
 
 struct Watch: Codable, Identifiable {
@@ -69,8 +76,24 @@ struct Watch: Codable, Identifiable {
     var last = [Location]()
     var change: Location?
     var nodes: [String]?
+    var groupName: String?
+    var members: [Subject]?
+    var expected: Expectation?
+    var reference: [Location]?
+    var reminders: Bool?
+    var mutedUntil: Date?
+    var route: SavedRoute?
+    var isGroup: Bool { if case .group = id { return true }; return false }
+    var title: String { groupName ?? id.host ?? AppDisplay.name(id.name,path:nil) }
+    func matches(_ c: Connection) -> Bool {
+        guard isGroup else { return id.matches(c) }
+        return (members ?? []).contains { member in
+            if let host = member.host { return c.host == host || c.host.hasSuffix("."+host) }
+            return member.matches(c)
+        }
+    }
     var linkToken: String {
-        let key = (id.host == nil ? "app:" : "host:")+id.name
+        let key = (isGroup ? "group:" : id.host == nil ? "app:" : "host:")+id.name
         return SHA256.hash(data:Data(key.utf8)).prefix(16).map { String(format:"%02x",$0) }.joined()
     }
     func recorded(_ node: String) -> Location? {
@@ -141,8 +164,7 @@ struct WatchFile {
     }
     #if !WIDGET
     func save(_ list: [Watch]) throws {
-        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true,
-                                                attributes:[.posixPermissions:0o700])
+        try secureFolder(url.deletingLastPathComponent())
         let data = try PropertyListEncoder().encode(list)
         try data.write(to:url,options:.atomic)
         try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:url.path)

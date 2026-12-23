@@ -21,7 +21,7 @@ private struct Provider: TimelineProvider {
     }
     private func sample(_ completion:@escaping (Entry)->Void) {
         DispatchQueue.global(qos:.utility).async {
-            guard let (sample,day) = try? LedgerStore.local.refresh(fetch:{ try? Sample.fetch() }) else {
+            guard let (sample,day) = try? LedgerStore.local.refresh(fetch:{ try? Sample.fetch() },shared:.host) else {
                 completion(Entry(data:.unavailable))
                 return
             }

@@ -30,6 +30,7 @@ struct FocusExit {
 
 @MainActor final class Monitor: ObservableObject {
     @Published var traffic = Traffic()
+    @Published var rate = Pair()
     @Published var focus: Focus?
     @Published var details = false
     @Published var adding = false
@@ -49,8 +50,40 @@ struct FocusExit {
     @Published var delays = [String:Int]()
     @Published var testing = Set<String>()
     @Published var saveFailed = false
-    private let file: WatchFile?
+    let file: WatchFile?
+    let store: LocalStore?
+    let system: SystemServices
+    var ledger: Ledger
+    @Published var day: DayUsage
+    @Published var routing = RouteMonitor()
+    @Published var editing: Watch?
+    @Published var editorError = ""
+    var dashboard = true, panel = false, sleeping = false, reduced = false
+    var catalog: Set<String>?
+    var onChange: (() -> Void)?
+    var refreshWidgets: (() -> Void)?
+    private var flowMeter = FlowMeter()
+    private var lastCounters: Pair?
+    private var disconnected = false
+    private var measurements = [Measurement]()
+    private var activeWatches = Set<Subject>()
+    private var sampleInterval = 2.0
+    var catalogAt = -Double.infinity
+    private var started = false
+    private(set) var pollCount = 0
+    private(set) var probeCount = 0
+    private var verification = IPVerification()
+    private(set) var writes = WriteGate()
+    var detailWatch: Watch? {
+        guard case .item(let id) = focus else { return nil }
+        return watches.first { $0.id == id && ($0.isGroup || $0.expected != nil) }
+    }
+    var hasGroups: Bool { watches.contains { $0.isGroup || $0.expected != nil } }
+    var policy: SamplingPolicy? {
+        SamplingPolicy.current(dashboard:dashboard,panel:panel,groups:hasGroups,reduced:reduced,sleeping:sleeping)
+    }
     private var timer: Timer?
+    private var noticeTimer: Timer?
     private var polling = false
     private var ports = [Int:Double]()
     @Published private(set) var timeCursor: Double?
@@ -101,11 +134,20 @@ struct FocusExit {
     }()
     private var firstIndex: IdentityResolver?
     private let source: () -> Sample?
-    private let live: Bool
+    let live: Bool
 
     private let probe: ((String) -> Finding)?
     init(file: WatchFile? = nil, source: (() -> Sample?)? = nil, initial: String? = nil,
-         probe: ((String) -> Finding)? = nil) {
+         probe: ((String) -> Finding)? = nil, systemEffects: Bool = true) {
+        let store = file.map { LocalStore(folder:$0.url.deletingLastPathComponent()) }
+        self.store = store
+        system = SystemServices(store:store,effects:systemEffects && source == nil)
+        let previousLedger = store?.read("usage.plist",as:Ledger.self)
+        var ledger = previousLedger ?? Ledger()
+        if ledger.ledgerID == nil { ledger = Ledger(); ledger.ledgerID = UUID().uuidString }
+        ledger.running = true
+        self.ledger = ledger
+        day = ledger.update(nil,at:Date())
         self.probe = probe
         detection = Detection(initial:initial.flatMap(domain))
         self.file = file
@@ -117,48 +159,105 @@ struct FocusExit {
             self.source = { (try? Sample.fetch()).map { resolver.enrich($0,waitForApps:false) } }
         }
         live = source == nil
+        if let previousLedger { try? writes.seed(previousLedger,name:"usage.plist") }
+        if let records = store?.read("records.plist",as:RouteRecords.self) {
+            routing.records = records; try? writes.seed(records,name:"records.plist")
+        }
+        if let file, FileManager.default.fileExists(atPath:file.url.path) { try? writes.seed(watches,name:file.url.lastPathComponent) }
     }
     func start() {
-        guard timer == nil else { return }
-        let timer = Timer(timeInterval:2,repeats:true) { [weak self] _ in
+        guard !started else { return }
+        started = true
+        reschedule()
+    }
+    func reschedule() {
+        timer?.invalidate(); timer = nil
+        guard started, let policy else {
+            noticeTimer?.invalidate(); noticeTimer = nil
+            if sleeping { persist(time:uptime(),immediate:true) }
+            return
+        }
+        sampleInterval = policy.connections
+        let timer = Timer(timeInterval:sampleInterval,repeats:true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
+        timer.tolerance = min(30,sampleInterval*0.2)
         self.timer = timer
         RunLoop.main.add(timer,forMode:.common)
         poll()
     }
+    func surface(dashboard: Bool, panel: Bool) {
+        let closing = self.dashboard && !dashboard
+        let opening = !self.dashboard && dashboard
+        self.dashboard = dashboard; self.panel = panel
+        if closing || opening { traffic = Traffic(); rate = Pair(); resetInspection() }
+        if closing { persist(time:uptime(),immediate:true); expanded = nil; details = false; adding = false; editing = nil }
+        reschedule()
+    }
+    func settle() { routing.settle(at:uptime()); flowMeter.reset(); traffic.resume() }
     func stop() {
-        timer?.invalidate()
-        timer = nil
-        traffic = Traffic()
-        detection = Detection(initial:detection.initial)
-        expanded = nil
+        started = false; timer?.invalidate(); timer = nil
+        noticeTimer?.invalidate(); noticeTimer = nil
+        traffic = Traffic(); detection = Detection(initial:detection.initial); expanded = nil
+        ledger.running = false
+        persist(time:uptime(),immediate:true)
     }
     private func poll() {
         guard !polling else { return }
         polling = true
-        let source = self.source, live = self.live
+        let source = self.source, live = self.live, visible = self.dashboard
+        let needsCatalog = (hasGroups || editing != nil) && uptime()-catalogAt >= 300
         DispatchQueue.global(qos:.utility).async {
             let sample = source()
-            let now = uptime()
-            let hits = live && sample != nil ? try? Buffer().decode(Rules.self,read_rules).hits : nil
+            let now = uptime(), date = Date()
+            let hits = live && visible && sample != nil ? try? Buffer().decode(Rules.self,read_rules).hits : nil
+            let catalog = live && needsCatalog && sample != nil ? try? Buffer().decode(ProxyCatalog.self,read_proxies).names : nil
             DispatchQueue.main.async {
                 self.polling = false
+                self.pollCount += 1
                 guard self.timer != nil else { return }
                 if live && sample != nil { self.traffic.hits(hits) }
-                self.accept(sample,time:now)
+                if let catalog { self.catalog = catalog; self.catalogAt = now }
+                self.accept(sample,time:now,date:date)
             }
         }
     }
 
-    func accept(_ sample: Sample?, time: Double) {
+    func accept(_ sample: Sample?, time: Double, date: Date = Date()) {
+        var sample = sample
+        var critical = false
+        let priorDay = day.day.start
+        let hadBaseline = ledger.timestamp != nil
+        if let current = sample {
+            if disconnected { routing.settle(at:time); flowMeter.reset(); disconnected = false }
+            if let last = lastCounters, current.downloadTotal < last.down || current.uploadTotal < last.up {
+                routing.settle(at:time); flowMeter.reset(); critical = true
+            }
+            lastCounters = Pair(down:current.downloadTotal,up:current.uploadTotal)
+            sample?.connections = current.rows.map { c in
+                var c = c
+                c.groupIDs = Set(watches.filter { $0.isGroup && $0.matches(c) }.map(\.id.name))
+                return c
+            }
+        } else if lastCounters != nil { disconnected = true }
+        day = ledger.update(sample,at:date)
+        critical = critical || day.day.start != priorDay || (!hadBaseline && ledger.timestamp != nil)
         ports = ports.filter { time-$0.value < 8 }
-        traffic.sample(sample,time:time,ports:Set(ports.keys))
+        let flows = flowMeter.update(sample?.rows,excludingPorts:Set(ports.keys))
+        activeWatches = Set(watches.filter { watch in flows.contains(where:watch.matches) }.map(\.id))
+        traffic.groupNames = Dictionary(watches.filter(\.isGroup).map { ($0.id.name,$0.title) },uniquingKeysWith:{ _,b in b })
+        if dashboard || panel || hasGroups { traffic.sample(sample,time:time,date:date,ports:Set(ports.keys)) }
+        else { traffic.online = sample != nil; traffic.now = time }
+        rate = traffic.current?.total ?? Pair()
+        critical = evaluate(flows:flows,time:time,date:date) || critical
+        if !dashboard { traffic.history = History(); traffic.closed = []; traffic.apps = [:] }
         if timeCursor != nil && selectedPoint == nil { inspect(nil) }
         if preview == nil, timeCursor == nil { frozen = nil }
         guard traffic.online else {
             resetInspection()
             focus = nil
+            persist(time:time,immediate:critical)
+            onChange?()
             return
         }
         if let resolver = firstIndex {
@@ -168,7 +267,43 @@ struct FocusExit {
         if let expanded, !traffic.rows.contains(where:{$0.id == expanded.id}),
            !traffic.closed.contains(where:{$0.id == expanded.id}) { self.expanded = nil }
         drain()
-        remember()
+        remember(time:time)
+        persist(time:time,immediate:critical)
+        onChange?()
+    }
+    private func evaluate(flows: [Connection], time: Double, date: Date) -> Bool {
+        measurements = measurements.filter { time-$0.time < 600 }
+        let locations = Dictionary(flows.compactMap { c -> (String,Location)? in
+            evidence.resolve(c.host,node:c.node).location.map { (c.id,$0) }
+        },uniquingKeysWith:{ _,b in b })
+        let old = routing.results
+        routing.update(watches:watches,flows:flows,online:traffic.online,nodes:catalog,measurements:measurements,
+                       locations:locations,time:time,date:date,calendar:.current)
+        if !traffic.history.points.isEmpty {
+            traffic.history.points[traffic.history.points.count-1].wrong = Set(routing.results.filter { $0.value.status == .wrong }.map(\.key))
+        }
+        system.withdraw(routing.withdrawn)
+        let notices = routing.takeNotices(at:time,date:date,watches:watches)
+        system.send(notices)
+        scheduleNotice(time:uptime())
+        if old != routing.results { onChange?() }
+        return routing.incidentChanged || !notices.isEmpty
+    }
+    private func scheduleNotice(time: Double) {
+        guard started, !sleeping, noticeTimer == nil, let due = routing.nextNoticeTime else { return }
+        let timer = Timer(timeInterval:max(0.05,due-time),repeats:false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.noticeTimer = nil
+                let notices = self.routing.takeNotices(at:uptime(),date:Date(),watches:self.watches)
+                self.system.send(notices)
+                self.scheduleNotice(time:uptime())
+                self.persist(time:uptime(),immediate:!notices.isEmpty)
+            }
+        }
+        timer.tolerance = 0.5
+        noticeTimer = timer
+        RunLoop.main.add(timer,forMode:.common)
     }
     private func refreshIcons(_ resolver: IdentityResolver) {
         guard timer != nil else { return }
@@ -276,20 +411,42 @@ struct FocusExit {
         drain()
     }
     var sources: SourcesForProbe {
-        SourcesForProbe(rows:traffic.rows,watches:watches,focus:focus,detail:expanded)
+        let visible = dashboard || panel
+        let allowed = visible ? watches : watches.filter { $0.expected != nil && activeWatches.contains($0.id) }
+        return SourcesForProbe(rows:traffic.rows,watches:allowed,focus:visible ? focus : nil,detail:visible ? expanded : nil)
     }
     private func drain() {
         guard timer != nil, traffic.online, live || probe != nil else { return }
         let custom = probe
-        let jobs = detection.take(sources,at:uptime())
+        guard policy?.probes != nil else { return }
+        detection.interval = policy?.probes ?? 300
+        let now = uptime()
+        var jobs = detection.take(sources,at:now,allowInitial:dashboard || panel || !sources.targets.isEmpty)
+        for watch in watches {
+            guard case .ip = watch.expected, let result = routing.results[watch.id], result.status == .wrong else { continue }
+            for wrong in result.wrong where wrong.node != direct {
+                guard let first = measurements.first(where:{$0.node == wrong.node && $0.location.ip == wrong.location?.ip}),
+                      let second = verification.next(first,choices:sources.choices(wrong.node)+[Detection.publicTraceHost],at:now) else { continue }
+                detection.queue.enqueue(second)
+                let rechecks = detection.queue.take(at:now,allowed:[second])
+                if rechecks.contains(second) || jobs.contains(second) { verification.start(node:wrong.node,source:second,at:now) }
+                jobs += rechecks
+            }
+        }
         for host in jobs {
+            probeCount += 1
             DispatchQueue.global(qos:.utility).async {
                 let result = custom?(host) ?? Probe(host) { port in
                     DispatchQueue.main.async { self.ports[port] = uptime() }
                 }.run()
                 DispatchQueue.main.async {
-                    guard self.timer != nil else { return }
+                    guard self.started else { return }
                     self.detection.finish(host,result:result)
+                    self.verification.finish(source:host,node:result.route?.node,location:result.location,at:uptime())
+                    if let location = result.location, let node = result.route?.node {
+                        self.measurements.append(Measurement(source:host,node:node,location:location,time:uptime()))
+                    }
+                    guard self.timer != nil else { return }
                     self.drain()
                     self.remember()
                 }
@@ -297,11 +454,22 @@ struct FocusExit {
         }
     }
 
-    private func save() {
-        do { try file?.save(watches); saveFailed = false }
-        catch { saveFailed = true }
+    func persist(time: Double, immediate: Bool) {
+        guard let store else { return }
+        do {
+            try writes.flush(ledger,name:"usage.plist",time:time,immediate:immediate) { try store.write($0,to:"usage.plist") }
+            try writes.flush(routing.records,name:"records.plist",time:time,immediate:immediate) { try store.write($0,to:"records.plist") }
+            let name = file!.url.lastPathComponent
+            let previous = writes.counts[name]
+            try writes.flush(watches,name:name,time:time,immediate:immediate) { try store.write($0,to:name) }
+            saveFailed = false
+            if writes.counts[name] != previous { refreshWidgets?() }
+        } catch { saveFailed = true }
     }
-    private func remember() {
+    func save(immediate: Bool = true, time: Double = uptime()) {
+        persist(time:time,immediate:immediate)
+    }
+    private func remember(time: Double = uptime()) {
         var changed = false
         for i in watches.indices {
             var watch = watches[i]
@@ -309,12 +477,19 @@ struct FocusExit {
             if !nodes(watch.id).isEmpty || watch.id.host.flatMap({ evidence.hosts[$0] }) != nil {
                 watch.record(results)
             }
-            if watch.last != watches[i].last || watch.nodes != watches[i].nodes {
+            if case .node = watch.expected, (watch.reference ?? []).isEmpty {
+                let known = results.compactMap { $0.1.location }
+                if !known.isEmpty { watch.reference = known }
+            }
+            if let result = routing.results[watch.id] {
+                watch.route = SavedRoute(status:result.status,actual:result.actual,wrong:result.wrong)
+            }
+            if watch.last != watches[i].last || watch.nodes != watches[i].nodes || watch.route != watches[i].route || watch.reference != watches[i].reference {
                 watches[i] = watch
                 changed = true
             }
         }
-        if changed { save() }
+        if changed { save(immediate:false,time:time) }
     }
     func select(_ key: Focus, acknowledge: Bool = false) {
         guard traffic.online else { return }
@@ -323,6 +498,9 @@ struct FocusExit {
         drain()
         if acknowledge, case .item(let id) = key, let i = watches.firstIndex(where:{$0.id == id}) {
             watches[i].change = nil
+            if watches[i].expected != nil, routing.results[id]?.status == .ipChanged {
+                watches[i].reference = routing.results[id]?.actual.compactMap(\.location)
+            }
             save()
         }
     }
@@ -334,7 +512,8 @@ struct FocusExit {
         details.toggle()
     }
     func escape() {
-        if adding { adding = false }
+        if editing != nil { editing = nil }
+        else if adding { adding = false }
         else if details { toggleDetails() }
         else if timeCursor != nil || preview != nil { resetInspection() }
         else { focus = nil }
@@ -351,8 +530,10 @@ struct FocusExit {
     }
     func remove(_ id: Subject) {
         if focus == .item(id) { focus = nil }
+        if let watch = watches.first(where:{$0.id == id}) { system.withdraw([watch.linkToken]); routing.remove(watch) }
         watches.removeAll { $0.id == id }
         save()
+        reschedule()
         drain()
     }
     var candidates: [Candidate] {

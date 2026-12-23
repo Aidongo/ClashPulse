@@ -26,7 +26,7 @@ struct Layout {
         rowWidth(count)-Double(count-1)*(126+gap(count))
     }
     var appNameWidth: Double { min(104,104*width/960) }
-    var addOrigin: CGPoint { CGPoint(x:max(32,width/2-338),y:min(split+44,height-204)) }
+    var addOrigin: CGPoint { CGPoint(x:max(32,width/2-338),y:min(split+44,height-236)) }
 }
 
 struct Chart: View {
@@ -157,6 +157,31 @@ struct Chart: View {
         else { curve(Ink.upload,1.75) { $0.total.up } }
         let tint: Color = focus == .nodes([direct]) ? Ink.local : Ink.purple
         curve(tint,2.25,fill:true) { $0.value(focus).down }
+        if case .item(let id) = focus {
+            let original = ctx
+            var marked = false
+            var start: Int?
+            for i in 0...points.count {
+                if i < points.count && points[i].wrong.contains(id) {
+                    if start == nil { start = i }
+                    continue
+                }
+                guard let first = start else { continue }
+                start = nil
+                let begin = x(points[first]), end = i < points.count ? x(points[i]) : right
+                ctx = original
+                ctx.clip(to:Path(CGRect(x:begin,y:top,width:max(0,end-begin),height:base-top)))
+                curve(Ink.amber,2.25,fill:true) { $0.value(focus).down }
+                ctx = original
+                if !marked {
+                    marked = true
+                    line(CGPoint(x:begin,y:base-44),CGPoint(x:begin,y:base),Ink.amber.opacity(0.6))
+                    let stamp = points[first].date?.formatted(.dateTime.hour(.twoDigits(amPM:.omitted)).minute(.twoDigits)) ?? ""
+                    ctx.draw(Text(stamp+" 起走错").font(.system(size:11,weight:.medium)).foregroundColor(Ink.amber),
+                             at:CGPoint(x:min(begin+7,right-90),y:base-41),anchor:.leading)
+                }
+            }
+        }
         if let selected {
             let point = points[selected]
             let at = CGPoint(x:x(point),y:y(point.value(focus).down))

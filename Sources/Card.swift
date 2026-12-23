@@ -108,13 +108,15 @@ struct Card: View {
                 ForEach(data.items.prefix(large ? 4 : 3)) { item in
                     linked(.watch(item.id)) {
                         HStack(spacing:7) {
-                            if item.application {
+                            if item.group { GroupGlyph().foregroundStyle(sub).frame(width:18,height:18) }
+                            else if item.application {
                                 AppIcon(name:item.name,path:Icons.load(item.icon) == nil ? nil : item.icon,size:18,monochrome:mono)
                             } else { Flag(code:"",size:18) }
                             Text(item.name).face(13,.semibold,Ink.main).minimumScaleFactor(0.78)
                             Spacer(minLength:0)
                             outcome(item).layoutPriority(1)
                         }.frame(height:large ? 29 : 34).contentShape(Rectangle()).privacySensitive()
+                            .opacity(data.offline || item.inactive ? 0.48 : 1)
                     }
                 }
             }

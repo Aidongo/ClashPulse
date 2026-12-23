@@ -7,7 +7,7 @@ extension Interaction {
         guard value else { print("FAIL",name); exit(1) }
     }
     static func key(_ code: UInt16, _ model: Monitor) {
-        let event = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:uptime(),
+        let event = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
                                     windowNumber:0,context:nil,characters:"",charactersIgnoringModifiers:"",
                                     isARepeat:false,keyCode:code)!
         check(model.handle(event),"key \(code)")
@@ -151,11 +151,15 @@ extension Interaction {
         sampler.start()
         runLoop(0.3)
         check(sampler.traffic.online,"initial")
-        runLoop(2)
+        func wait(_ predicate: () -> Bool) {
+            let deadline = uptime()+3.5
+            while !predicate() && uptime() < deadline { runLoop(0.02) }
+        }
+        wait { calls == 2 && !sampler.traffic.online }
         check(!sampler.traffic.online,"offline")
-        runLoop(2)
+        wait { calls == 3 && sampler.traffic.online }
         check(sampler.traffic.online && sampler.traffic.current == nil,"reconnect")
-        runLoop(2)
+        wait { calls == 4 && sampler.traffic.current != nil }
         check(sampler.traffic.current != nil && calls == 4,"sampling")
         sampler.stop()
         runLoop(2.2)
@@ -271,7 +275,7 @@ extension Interaction {
             let width = window.frame.width
             func event(_ type: NSEvent.EventType, _ step: Int) -> NSEvent {
                 let x = width-1+(Double(target)-width)*Double(step)/4
-                return NSEvent.mouseEvent(with:type,location:NSPoint(x:x,y:425),modifierFlags:[],timestamp:uptime(),
+                return NSEvent.mouseEvent(with:type,location:NSPoint(x:x,y:425),modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
                     windowNumber:window.windowNumber,context:nil,eventNumber:step+1,clickCount:1,pressure:1)!
             }
             for step in 1...4 { NSApp.postEvent(event(.leftMouseDragged,step),atStart:false) }
@@ -298,7 +302,7 @@ extension Interaction {
         func click(_ x: Double,_ y: Double) {
             func event(_ type: NSEvent.EventType) -> NSEvent {
                 NSEvent.mouseEvent(with:type,location:NSPoint(x:x,y:size.height-y),modifierFlags:[],
-                                   timestamp:uptime(),windowNumber:window.windowNumber,context:nil,
+                                   timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,
                                    eventNumber:1,clickCount:1,pressure:1)!
             }
             let down = event(.leftMouseDown)
@@ -312,7 +316,7 @@ extension Interaction {
         check(host.bounds.size == size,"window sizing")
         func movePointer(_ x: Double, _ y: Double) {
             let event = NSEvent.mouseEvent(with:.mouseMoved,location:NSPoint(x:x,y:size.height-y),modifierFlags:[],
-                                           timestamp:uptime(),windowNumber:window.windowNumber,context:nil,
+                                           timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,
                                            eventNumber:2,clickCount:0,pressure:0)!
             host.mouseMoved(with:event)
         }

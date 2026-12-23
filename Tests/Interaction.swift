@@ -135,11 +135,19 @@ struct FlagGallery: View {
         }
     }
     static func main() throws {
+        if CommandLine.arguments.contains("--status-loop") { statusLoop(); return }
+        if CommandLine.arguments.contains("--prepare-update") || CommandLine.arguments.contains("--background") || CommandLine.arguments.contains("--test-login-register") { App.main(); return }
+        if CommandLine.arguments.contains("--status-buttons") { NSApplication.shared.setActivationPolicy(.prohibited); try actualStatusButtons(); return }
+        if CommandLine.arguments.contains("--three-one") {
+            NSApplication.shared.setActivationPolicy(.prohibited)
+            try threeOne(); return
+        }
         if let mode = CommandLine.arguments.dropFirst().first,
-           ["--test-menu","--test-quit","--test-refresh","--register-widget"].contains(mode) {
+           ["--test-menu","--test-quit","--test-refresh","--register-widget","--test-update"].contains(mode) {
             menuTest(mode)
             return
         }
+        if CommandLine.arguments.contains("--runtime") { NSApplication.shared.setActivationPolicy(.prohibited); runtimeModes(); return }
         if CommandLine.arguments.contains("--ax") { accessibility(); return }
         NSApplication.shared.setActivationPolicy(.prohibited)
         windowSizing()
@@ -194,6 +202,7 @@ struct FlagGallery: View {
         try capture("home","53-home-760x850",width:760,height:850)
         verifyLargeWidgets()
         try writeIndex()
+        try threeOne()
         print("Rendered synthetic SwiftUI states at 2x")
     }
 }
@@ -292,7 +301,7 @@ extension Interaction {
         let paths = try FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil)
         var lines = ["# Clash Pulse 验收截图","",
                      "01 至 08 对应设计稿。全部取自虚构数据的 SwiftUI 视图。窗口外框和红黄绿按钮由测试绘制。组件使用共用视图，单色为模拟渲染。27 至 33 为局部放大检查用图。","",
-                     "| 状态 | 像素 | 绝对路径 |","|---|---|---|"]
+                     "| 状态 | 像素 | 文件 |","|---|---|---|"]
         for (i,title) in names.enumerated() {
             let n = i+1
             let prefix = String(format:"%02d-",n)
@@ -316,7 +325,7 @@ extension Interaction {
             default: expected = (2280,1480)
             }
             check((image.pixelsWide,image.pixelsHigh) == expected,"2x "+title)
-            lines.append("| \(n) [\(title)](\(url.lastPathComponent)) | \(expected.0) × \(expected.1) | \u{60}\(url.path)\u{60} |")
+            lines.append("| \(n) [\(title)](\(url.lastPathComponent)) | \(expected.0) × \(expected.1) | \u{60}\(url.lastPathComponent)\u{60} |")
         }
         try lines.joined(separator:"\n").write(to:folder.appendingPathComponent("截图索引.md"),atomically:true,encoding:.utf8)
         print("PASS \(names.count) × Retina sizes and paths")

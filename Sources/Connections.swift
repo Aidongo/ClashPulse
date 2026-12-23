@@ -25,6 +25,7 @@ struct Connection: Decodable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, metadata, download, upload, chains, rule, start, rulePayload
     }
+    var groupIDs = Set<String>()
     var resolvedName: String?
     var resolvedIcon: String?
     var appPath: String? { resolvedName == nil ? bundlePath : resolvedIcon }

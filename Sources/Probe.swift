@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct Route: Equatable {
     let node, rule: String
@@ -52,7 +53,13 @@ final class Probe: Buffer {
     }
 }
 
-func uptime() -> Double { ProcessInfo.processInfo.systemUptime }
+private let clockScale: Double = {
+    var info = mach_timebase_info_data_t()
+    mach_timebase_info(&info)
+    return Double(info.numer)/Double(info.denom)/1_000_000_000
+}()
+// Preserve elapsed gaps across sleep without depending on calendar-clock edits.
+func uptime() -> Double { Double(mach_continuous_time())*clockScale }
 
 struct ProbeQueue {
     private(set) var active = Set<String>()

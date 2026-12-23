@@ -1,5 +1,6 @@
 import AppKit
 import ObjectiveC
+import ServiceManagement
 
 extension Interaction {
     static func menuTest(_ mode: String) {
@@ -23,6 +24,7 @@ extension Interaction {
                     check(app.windows.allSatisfy { !($0 is DashboardWindow) },"no dashboard")
                     print("PASS accessory without activation",mode)
                 } else {
+                    if mode == "--test-quit" { check(!(app.delegate as! App).monitor.system.preferences.quitHint,"unconfigured group does not consume quit warning") }
                     check(requestedExit,"unexpected exit")
                     print("PASS application termination",mode)
                 }
@@ -34,6 +36,9 @@ extension Interaction {
                 (app.delegate as! App).application(app,open:[Destination.refresh.url])
             }
         }
+        if background {
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.2) { requestedExit = true; app.terminate(nil) }
+        }
         if !background {
             Timer.scheduledTimer(withTimeInterval:1.2,repeats:false) { _ in MainActor.assumeIsolated {
                 let session = CGSessionCopyCurrentDictionary() as? [String:Any]
@@ -44,6 +49,7 @@ extension Interaction {
                 check(app.activationPolicy() == .regular,"foreground policy")
                 if locked {
                     print("SKIP visible menu and focus: locked session")
+                    check((app.delegate as! App).monitor.reduced,"startup while locked uses reduced sampling")
                 } else {
                     check(window.isKeyWindow && NSRunningApplication.current.ownsMenuBar,"key window owns system menu bar")
                     print("PASS key window and system menu bar ownership")
@@ -57,7 +63,7 @@ extension Interaction {
                 print("PASS regular application and Chinese menus")
                 @MainActor func command(_ letter: String,_ code: UInt16) {
                     let event = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:.command,
-                        timestamp:uptime(),windowNumber:window.windowNumber,context:nil,characters:letter,
+                        timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,characters:letter,
                         charactersIgnoringModifiers:letter,isARepeat:false,keyCode:code)!
                     if locked {
                         // The login window owns the responder chain when locked.
@@ -76,7 +82,44 @@ extension Interaction {
                         NSApp.sendEvent(event)
                     }
                 }
+                if mode == "--test-update" {
+                    let delegate = app.delegate as! App
+                    delegate.monitor.system.preferences.login = true
+                    let child = Process()
+                    child.executableURL = Bundle.main.executableURL
+                    child.arguments = ["--prepare-update"]
+                    child.standardOutput = FileHandle.nullDevice; child.standardError = FileHandle.nullDevice
+                    do { try child.run() } catch { check(false,"prepare child launch") }
+                    let deadline = uptime()+3
+                    while child.isRunning && uptime() < deadline { runLoop(0.02) }
+                    if child.isRunning { child.terminate(); check(false,"prepare did not exit") }
+                    check(child.terminationStatus == 0 && SMAppService.mainApp.status == .notRegistered,"prepare unregisters old item")
+                    check(delegate.monitor.system.preferences.login && window.isVisible,"prepare preserves choice and running dashboard")
+                    let folder = URL(fileURLWithPath:".build/login-preferences-\(UUID().uuidString)")
+                    defer { try? FileManager.default.removeItem(at:folder) }
+                    let store = LocalStore(folder:folder)
+                    var preferences = Preferences(); preferences.login = true
+                    do { try store.write(preferences,to:"preferences.plist") } catch { check(false,"login test preferences") }
+                    let service = SystemServices(store:store)
+                    service.refreshLogin()
+                    check(service.loginEnabled && service.preferences.login,"saved on choice reregisters absent login")
+                    service.setLogin(false)
+                    let unregisterDeadline = uptime()+2
+                    while SMAppService.mainApp.status != .notRegistered && uptime() < unregisterDeadline { runLoop(0.02) }
+                    check(SMAppService.mainApp.status == .notRegistered && store.read("preferences.plist",as:Preferences.self)?.login == false,"explicit off persists and unregisters")
+                    let duplicate = Process()
+                    duplicate.executableURL = Bundle.main.executableURL; duplicate.arguments = ["--background"]
+                    duplicate.standardOutput = FileHandle.nullDevice; duplicate.standardError = FileHandle.nullDevice
+                    do { try duplicate.run() } catch { check(false,"duplicate launch") }
+                    let limit = uptime()+3
+                    while duplicate.isRunning && uptime() < limit { runLoop(0.02) }
+                    if duplicate.isRunning { duplicate.terminate(); check(false,"duplicate stayed running") }
+                    check(duplicate.terminationStatus == 0 && window.isVisible,"single resident instance")
+                    print("PASS A10 A17 local signed bundle prepare-update unregisters before singleton, preserves running instance and choice, saved-on restores, explicit-off persists, duplicate exits")
+                    requestedExit = true; app.terminate(nil); return
+                }
                 if mode == "--test-quit" {
+                    (app.delegate as! App).monitor.watches = [Watch(id:.group("unconfigured"),groupName:"未设应走",members:[.host("sample.example")])]
                     requestedExit = true
                     command("q",12)
                     return
@@ -92,7 +135,7 @@ extension Interaction {
                 let host = window.contentView!.subviews.first as! DashboardHost
                 func click(_ type: NSEvent.EventType) -> NSEvent {
                     NSEvent.mouseEvent(with:type,location:NSPoint(x:966,y:window.frame.height-77),modifierFlags:[],
-                        timestamp:uptime(),windowNumber:window.windowNumber,context:nil,eventNumber:2,clickCount:1,pressure:1)!
+                        timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:2,clickCount:1,pressure:1)!
                 }
                 NSApp.postEvent(click(.leftMouseUp),atStart:true)
                 host.mouseDown(with:click(.leftMouseDown))
@@ -103,11 +146,27 @@ extension Interaction {
                 runLoop(0.55)
                 check(window.isMiniaturized,"Cmd-M")
                 window.deminiaturize(nil)
-                runLoop(0.55)
-                check(!window.isMiniaturized && (locked || window.isKeyWindow),"deminiaturize")
+                let restoreDeadline = uptime()+3
+                while window.isMiniaturized && uptime() < restoreDeadline { runLoop(0.02) }
+                check(!window.isMiniaturized,"deminiaturize")
+                if !locked && app.isActive { check(window.isKeyWindow,"active restored key window") }
+                else if !locked { print("SKIP restored key ownership: foreground changed during test") }
                 print("PASS Cmd-M and restore")
+                let group = Watch(id:.group("notification-open"),groupName:"通知测试组",members:[.host("notice.example")])
+                model.watches = [group]; model.editing = group
+                model.system.open?(group.linkToken)
+                check(model.editing == nil && model.focus == .item(group.id),"notification navigation dismisses editor and selects its group")
+                print("PASS notification navigation dismisses editor and selects group (simulated response)")
                 requestedExit = true
                 command("w",13)
+                runLoop(0.2)
+                check(app.activationPolicy() == .accessory && app.windows.allSatisfy { !($0 is DashboardWindow) || !$0.isVisible },"Cmd-W stays accessory")
+                check(model.traffic.history.points.isEmpty && model.traffic.closed.isEmpty,"close releases chart and details")
+                check(!(app.delegate as! App).applicationShouldHandleReopen(app,hasVisibleWindows:false),"reopen handled")
+                runLoop(0.25)
+                check(app.activationPolicy() == .regular && app.windows.contains { $0 is DashboardWindow && $0.isVisible },"reopen dashboard")
+                print("PASS F2 F17 Cmd-W resident accessory releases dashboard data and Finder reopen")
+                command("q",12)
             }}
         }
         App.main()

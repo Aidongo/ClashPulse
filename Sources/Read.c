@@ -31,6 +31,7 @@ done:
 #define BASE "http://localhost"
 int read_connections(void *ctx, Receiver cb) { return local(BASE "/connections",1600,ctx,cb); }
 #ifndef WIDGET
+int read_proxies(void *ctx, Receiver cb) { return local(BASE "/proxies",1600,ctx,cb); }
 int read_rules(void *ctx, Receiver cb) { return local(BASE "/rules",1600,ctx,cb); }
 
 // Encode one segment. Reject traversal even if a router decodes before splitting.
