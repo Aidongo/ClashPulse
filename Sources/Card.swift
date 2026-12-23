@@ -43,14 +43,19 @@ struct Card: View {
                     badges.frame(width:large ? 150 : 68,alignment:.trailing)
                         .offset(x:w-(large ? 168 : 84),y:large ? 44 : 14)
                 }
-                DayChart(data:data,mono:mono,large:large)
-                    .frame(width:(family == .medium ? w*0.36 : w-2*inset)+12,height:(large ? h*0.231 : h*0.33)+36)
-                    .offset(x:inset-6,y:(large ? h*0.286 : h*0.56)-6)
-                if large { Rectangle().fill(Ink.line).frame(height:1).offset(y:h*0.61) }
+                // Anchor the four rows to the bottom. Only the plot grows with the widget.
+                let baseline = h-170
+                let plotHeight = large ? max(0,baseline-96) : h*0.33
+                if plotHeight > 0 {
+                    DayChart(data:data,mono:mono,large:large)
+                        .frame(width:(family == .medium ? w*0.36 : w-2*inset)+12,height:plotHeight+36)
+                        .offset(x:inset-6,y:(large ? 96 : h*0.56)-6)
+                }
+                if large { Rectangle().fill(Ink.line).frame(height:1).offset(y:baseline+32) }
                 if !small {
                     let x = large ? 18.0 : w*0.482
                     list.frame(width:w-x-18,alignment:.topLeading)
-                        .offset(x:x,y:large ? h*0.633 : h*0.27)
+                        .offset(x:x,y:large ? baseline+39 : h*0.27)
                 }
             }.frame(width:w,height:h,alignment:.topLeading)
         }.accessibilityHint("打开 Clash Pulse 看板")
@@ -96,7 +101,7 @@ struct Card: View {
                             .face(13,.semibold,Ink.main)
                         Spacer(minLength:2)
                         Text("\(region.count) 条").face(12,.regular,sub)
-                    }.frame(height:large ? 31 : 34)
+                    }.frame(height:large ? 29 : 34)
                 }
                 if top.isEmpty { Text("暂无活动连接").face(12,.regular,sub).padding(.top,8) }
             } else {
@@ -109,7 +114,7 @@ struct Card: View {
                             Text(item.name).face(13,.semibold,Ink.main).minimumScaleFactor(0.78)
                             Spacer(minLength:0)
                             outcome(item).layoutPriority(1)
-                        }.frame(height:large ? 31 : 34).contentShape(Rectangle()).privacySensitive()
+                        }.frame(height:large ? 29 : 34).contentShape(Rectangle()).privacySensitive()
                     }
                 }
             }

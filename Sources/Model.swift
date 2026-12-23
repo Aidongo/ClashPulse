@@ -383,6 +383,7 @@ struct FocusExit {
 
 extension Monitor {
     func handle(_ event: NSEvent) -> Bool {
+        if event.modifierFlags.contains(.command) { return false }
         if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
         if event.keyCode == 53 { escape(); return true }
         if !adding && !details && (event.keyCode == 123 || event.keyCode == 124) {

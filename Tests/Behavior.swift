@@ -232,17 +232,56 @@ extension Interaction {
         verify(minimum)
         window.setFrame(original,display:true)
         verify(original.size)
-        // Send only to this test window. Let AppKit run its live edge tracking loop.
-        func event(_ type: NSEvent.EventType, _ step: Int) -> NSEvent {
-            let location = NSPoint(x:original.width-1-Double(step)*25,y:original.height/2)
-            return NSEvent.mouseEvent(with:type,location:location,modifierFlags:[],timestamp:uptime(),
-                windowNumber:window.windowNumber,context:nil,eventNumber:step+1,clickCount:1,pressure:1)!
+        // Process real AppKit live edge tracking, scoped to the test window.
+        let host = window.contentView!.subviews.first as! DashboardHost
+        func verifyEdges() {
+            let w = host.bounds.width
+            let split = Layout(width:w,height:host.bounds.height).split
+            func ink(_ x: Double,_ y: Double,_ width: Double,_ height: Double,_ name: String) {
+                let box = NSRect(x:x,y:y,width:width,height:height)
+                let bitmap = host.bitmapImageRepForCachingDisplay(in:box)!
+                host.cacheDisplay(in:box,to:bitmap)
+                for row in 0..<bitmap.pixelsHigh {
+                    for col in 0..<bitmap.pixelsWide {
+                        if bitmap.colorAt(x:col,y:row)!.brightnessComponent > 0.45 { return }
+                    }
+                }
+                check(false,"missing "+name+" at "+String(Int(w)))
+            }
+            ink(32,81,62,42,"speed")
+            ink(64,split+52,60,18,"watch")
+            ink(w-155,66,66,20,"blocked")
+            ink(w-86,11,22,28,"delay")
+            ink(w-53,11,25,28,"details")
+            ink(w-71,split+52,39,18,"usage")
         }
-        for step in 1...20 { NSApp.postEvent(event(.leftMouseDragged,step),atStart:false) }
-        NSApp.postEvent(event(.leftMouseUp,20),atStart:false)
-        NSApp.sendEvent(event(.leftMouseDown,0))
-        verify(NSSize(width:720,height:original.height))
-        print("PASS DashboardWindow 761x849, setFrame, setContentSize, live edge 1140->720, minimum 720x640")
+        window.setContentSize(NSSize(width:1140,height:850))
+        verify(NSSize(width:1140,height:850))
+        var liveFrames = 0
+        let observer = NotificationCenter.default.addObserver(forName:NSWindow.didResizeNotification,
+            object:window,queue:.main) { _ in
+                MainActor.assumeIsolated {
+                    guard window.inLiveResize else { return }
+                    check(host.bounds.width == window.frame.width && host.bounds.width >= 720,"live width")
+                    liveFrames += 1
+                }
+            }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        for target in [1000,900,860,800,760,700,760,800,860,900,1000,1140] {
+            let width = window.frame.width
+            func event(_ type: NSEvent.EventType, _ step: Int) -> NSEvent {
+                let x = width-1+(Double(target)-width)*Double(step)/4
+                return NSEvent.mouseEvent(with:type,location:NSPoint(x:x,y:425),modifierFlags:[],timestamp:uptime(),
+                    windowNumber:window.windowNumber,context:nil,eventNumber:step+1,clickCount:1,pressure:1)!
+            }
+            for step in 1...4 { NSApp.postEvent(event(.leftMouseDragged,step),atStart:false) }
+            NSApp.postEvent(event(.leftMouseUp,4),atStart:false)
+            NSApp.sendEvent(event(.leftMouseDown,0))
+            verify(NSSize(width:max(720,target),height:850))
+            verifyEdges()
+        }
+        check(liveFrames >= 12,"resize notifications")
+        print("PASS DashboardWindow setFrame, setContentSize, live edge 1140->760->720->760->1140, \(liveFrames) frames, 6 regions")
     }
     static func controls() {
         let model = Demo.model("home")

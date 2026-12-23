@@ -34,7 +34,7 @@ struct Gallery: View {
     func tile(_ family: SizeClass, _ x: Double, _ y: Double, _ mode: WidgetState = .full) -> some View {
         let style = state ?? mode
         return Card(data:style.fixture,family:family,mono:style == .mono)
-            .frame(width:family == .small ? 164 : 344,height:family == .large ? 364 : 164)
+            .frame(width:family == .small ? 164 : 344,height:family == .large ? 344 : 164)
             .saturation(style == .mono ? 0 : 1)
             .background(style == .mono ? .white.opacity(0.15) : Color(hex:0x0F1013))
             .clipShape(RoundedRectangle(cornerRadius:22))
@@ -51,7 +51,7 @@ struct Gallery: View {
             tile(.large,90,90)
             tile(.medium,464,90)
             tile(.small,464,290)
-            note("大号",90,466)
+            note("大号",90,446)
             note("中号",464,262)
             note("小号",464,466)
             if state == .recent { note("安装后 17 分钟，期间刷新 10 次 · 虚构数据",90,40) }
@@ -135,6 +135,11 @@ struct FlagGallery: View {
         }
     }
     static func main() throws {
+        if let mode = CommandLine.arguments.dropFirst().first,
+           ["--test-menu","--test-quit","--test-refresh","--register-widget"].contains(mode) {
+            menuTest(mode)
+            return
+        }
         if CommandLine.arguments.contains("--ax") { accessibility(); return }
         NSApplication.shared.setActivationPolicy(.prohibited)
         windowSizing()
@@ -183,12 +188,46 @@ struct FlagGallery: View {
         verifyFlagDiscs()
         try png(FlagGallery(),"49-flags-16pt-18pt",size:CGSize(width:850,height:188))
         try capture("shared-exit","51-shared-exit-720x640",width:720,height:640)
+        try png(Card(data:Activity.demo,family:.large).background(Color(hex:0x0F1013))
+                    .clipShape(RoundedRectangle(cornerRadius:22)),
+                "52-widget-large-344x364",size:CGSize(width:344,height:364))
+        try capture("home","53-home-760x850",width:760,height:850)
+        verifyLargeWidgets()
         try writeIndex()
         print("Rendered synthetic SwiftUI states at 2x")
     }
 }
 
 extension Interaction {
+    static func verifyLargeWidgets() {
+        for height in [320,344,364] {
+            for state in WidgetState.allCases {
+                let renderer = ImageRenderer(content:Card(data:state.fixture,family:.large,mono:state == .mono)
+                    .frame(width:344,height:Double(height)))
+                renderer.scale = 2
+                let image = NSBitmapImageRep(cgImage:renderer.cgImage!)
+                // The card is transparent outside its content. Read the actual
+                // foreground pixels rather than repeating the layout calculation.
+                func visible(_ y: Int) -> Bool {
+                    for x in stride(from:36,to:652,by:2) {
+                        if image.colorAt(x:x,y:y)!.alphaComponent > 0.3 { return true }
+                    }
+                    return false
+                }
+                let rows = state == .empty || state == .fresh ? 3 : 4
+                for row in 0..<rows {
+                    let center = (height-131+29*row+14)*2
+                    check(visible(center),"large widget row \(row) at \(height) \(state)")
+                }
+                let last = (0..<height*2).reversed().first(where:visible)!
+                let margin = Double(height*2-1-last)/2
+                check(margin >= 16,"large widget bottom \(margin)")
+                if state == .full { print("PASS 344x\(height) large 4 rows bottom \(margin)pt") }
+            }
+        }
+        print("PASS large widget all 6 states at 3 heights")
+    }
+
     static func verifyFlagDiscs() {
         let codes = Region.valid.sorted()
         for size in [16,18] {
@@ -247,7 +286,8 @@ extension Interaction {
             "部分未知和无活动应用","无匹配","节点名称与拦截次数","低速毛刺和单代理","960 点首页",
             "960 点左端悬停","960 点右端悬停","组件全色","组件无关注项","组件刚安装",
             "最小窗口首页","最小窗口点选","最小窗口悬停","最小窗口添加关注","最小窗口明细","最小窗口断线",
-            "761 点多节点","强制压窄至 600 点","14 种圆形国旗，16 和 18 点","安装 17 分钟内刷新 10 次","合并节点共用一个出口"
+            "761 点多节点","强制压窄至 600 点","14 种圆形国旗，16 和 18 点","安装 17 分钟内刷新 10 次","合并节点共用一个出口",
+            "大号组件 344 × 364","760 × 850 看板"
         ]
         let paths = try FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil)
         var lines = ["# Clash Pulse 验收截图","",
@@ -271,6 +311,8 @@ extension Interaction {
             case 47: expected = (1522,1698)
             case 48: expected = (1200,1280)
             case 49: expected = (1700,376)
+            case 52: expected = (688,728)
+            case 53: expected = (1520,1700)
             default: expected = (2280,1480)
             }
             check((image.pixelsWide,image.pixelsHigh) == expected,"2x "+title)

@@ -211,6 +211,7 @@ private struct QueryInput: NSViewRepresentable {
         editor.model = model
         editor.string = model.search
         editor.isRichText = false
+        editor.allowsUndo = true
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticSpellingCorrectionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false

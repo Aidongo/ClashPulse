@@ -2,8 +2,13 @@ import AppKit
 import SwiftUI
 import WidgetKit
 
-@main @MainActor final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    #if PERFORMANCE
+#if !INTERACTION
+@main
+#endif
+@MainActor final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    #if INTERACTION
+    let monitor = Monitor(source:{ Sample(downloadTotal:0,uploadTotal:0,connections:[]) })
+    #elseif PERFORMANCE
     private let monitor = Monitor()
     #else
     private lazy var monitor = Monitor(file:.local,initial:Detection.publicTraceHost)
@@ -35,7 +40,9 @@ import WidgetKit
         if let target = urls.compactMap(Destination.init).first { route(target) }
     }
     private func reload() {
+        #if !INTERACTION
         WidgetCenter.shared.reloadTimelines(ofKind:widgetKind)
+        #endif
     }
     private func route(_ target: Destination) {
         guard ready else { pending = target; return }
@@ -62,6 +69,10 @@ import WidgetKit
     private func show() {
         guard ready else { return }
         if window == nil {
+            // Stay an agent through launch and background widget requests.
+            // Promotion only belongs on the path that opens a dashboard.
+            NSApp.setActivationPolicy(.regular)
+            installMenus()
             let w = DashboardWindow(model:monitor)
             w.title = "Clash Pulse"
             w.titleVisibility = .hidden
@@ -80,8 +91,17 @@ import WidgetKit
                 return self.monitor.handle(event) ? nil : event
             }
         }
-        NSApp.activate(ignoringOtherApps:true)
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+        // Promotion to a regular app may finish after the first activation.
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.12) { [weak self] in
+            guard let window = self?.window, window.isVisible, !NSApp.isHidden,
+                  !NSRunningApplication.current.ownsMenuBar else { return }
+            if NSApp.isActive { NSApp.deactivate() }
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps:true)
+        }
         monitor.start()
         #if PERFORMANCE
         DispatchQueue.main.asyncAfter(deadline:.now()+605) {
@@ -89,6 +109,37 @@ import WidgetKit
             self.window?.performClose(nil)
         }
         #endif
+    }
+
+    private func installMenus() {
+        let bar = NSMenu()
+        func submenu(_ title: String) -> NSMenu {
+            let menu = NSMenu(title:title)
+            bar.addItem(withTitle:title,action:nil,keyEquivalent:"").submenu = menu
+            return menu
+        }
+        let app = submenu("Clash Pulse")
+        app.addItem(withTitle:"关于 Clash Pulse",action:#selector(NSApplication.orderFrontStandardAboutPanel(_:)),keyEquivalent:"")
+        app.addItem(.separator())
+        app.addItem(withTitle:"隐藏 Clash Pulse",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
+        app.addItem(.separator())
+        app.addItem(withTitle:"退出 Clash Pulse",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        let file = submenu("文件")
+        file.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
+        let edit = submenu("编辑")
+        edit.addItem(withTitle:"撤销",action:Selector(("undo:")),keyEquivalent:"z")
+        edit.addItem(withTitle:"重做",action:Selector(("redo:")),keyEquivalent:"z").keyEquivalentModifierMask = [.command,.shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle:"剪切",action:#selector(NSText.cut(_:)),keyEquivalent:"x")
+        edit.addItem(withTitle:"拷贝",action:#selector(NSText.copy(_:)),keyEquivalent:"c")
+        edit.addItem(withTitle:"粘贴",action:#selector(NSText.paste(_:)),keyEquivalent:"v")
+        edit.addItem(withTitle:"删除",action:#selector(NSText.delete(_:)),keyEquivalent:"")
+        edit.addItem(withTitle:"全选",action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
+        let windows = submenu("窗口")
+        windows.addItem(withTitle:"最小化",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
+        windows.addItem(withTitle:"缩放",action:#selector(NSWindow.performZoom(_:)),keyEquivalent:"")
+        NSApp.mainMenu = bar
+        NSApp.windowsMenu = windows
     }
     func windowWillClose(_ notification: Notification) {
         if let keyboard { NSEvent.removeMonitor(keyboard) }
