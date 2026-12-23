@@ -1,25 +1,90 @@
 import Foundation
 
-extension Activity {
-    static func snapshot(_ sample: Sample, summary: Summary) -> Activity {
-        var counts = [String:Int]()
-        var tcp = 0, udp = 0, direct = 0
-        for row in sample.rows {
-            let name = (row.process as NSString).lastPathComponent
-            counts[String(name.prefix(60)), default:0] += 1
-            if row.direct { direct += 1 }
-            switch row.metadata.network?.lowercased() {
-            case "tcp": tcp += 1
-            case "udp": udp += 1
-            default: break
+struct Activity {
+    struct RegionCount {
+        let code: String
+        let count: Int
+    }
+    struct Item: Identifiable {
+        let name: String
+        let application: Bool
+        let icon: String?
+        let codes: [String]
+        let previous: String?
+        let id: String
+    }
+    var day: DayUsage
+    var offline: Bool
+    var regions: [RegionCount] = []
+    var items: [Item] = []
+    var date: Date { day.last }
+
+    static var unavailable: Activity {
+        var ledger = Ledger()
+        return Activity(day:ledger.update(nil,at:Date()),offline:true)
+    }
+
+    static func snapshot(_ sample: Sample?, day: DayUsage, watches: [Watch]) -> Self {
+        let rows = sample?.rows.filter { !$0.isProbe } ?? []
+        var countries = [String:Set<String>]()
+        for watch in watches {
+            for node in watch.nodes ?? [] {
+                if let loc = watch.recorded(node) { countries[node,default:[]].insert(loc.region) }
             }
         }
-        var groups: [Activity.Group] = []
-        for (key,value) in counts { groups.append(Activity.Group(name:key,count:value)) }
-        groups.sort {
-            if $0.count == $1.count { return $0.name < $1.name }
-            return $0.count > $1.count
+        var counts = [String:Int]()
+        for row in rows where !row.node.hasPrefix("REJECT") {
+            let codes = countries[row.node]
+            let region = codes == nil ? Region.code(row.node) : codes?.count == 1 ? codes!.first! : ""
+            counts[region,default:0] += 1
         }
-        return Activity(summary:summary,direct:direct,apps:Array(groups.prefix(3)),tcp:tcp,udp:udp)
+        let regions = counts.map { RegionCount(code:$0.key,count:$0.value) }.sorted {
+            if $0.code == direct || $1.code == direct { return $1.code == direct && $0.code != direct }
+            return $0.count == $1.count ? $0.code < $1.code : $0.count > $1.count
+        }
+        let items = watches.prefix(4).map { watch -> Item in
+            let active = rows.filter(watch.id.matches)
+            let nodes = Set(active.map(\.node))
+            let codes = nodes.sorted().map { node in
+                node == direct ? direct : watch.recorded(node)?.region ?? ""
+            }
+            let matching = !nodes.isEmpty && nodes == Set(watch.nodes ?? [])
+            let name = watch.id.host ?? active.first?.displayProcess ?? AppDisplay.name(watch.id.name,path:nil)
+            return Item(name:name,application:watch.id.host == nil,icon:active.first?.appPath,
+                        codes:codes,previous:matching ? watch.change?.region : nil,id:watch.linkToken)
+        }
+        return Self(day:day,offline:sample == nil,regions:regions,items:items)
+    }
+
+    static var demo: Activity {
+        let calendar = Calendar.current
+        let day = calendar.dateInterval(of:.day,for:Date())!
+        let now = day.start.addingTimeInterval(14*3600+32*60)
+        var segments = [IntervalUsage]()
+        var weights = [Double]()
+        for i in 0..<59 {
+            let h = Double(i)/4
+            func peak(_ center: Double, _ deviation: Double) -> Double {
+                exp(-pow((h-center)/deviation,2)/2)
+            }
+            let noise = 0.5+0.5*sin(Double(i)*2.61)
+            let floor = h < 8 ? 0.043+noise*0.015 : 0.14+noise*0.13
+            weights.append(floor+0.45*peak(9.6,0.42)+0.91*peak(11.4,0.47)+0.32*peak(13.1,0.29)+0.42*peak(14.6,0.53))
+        }
+        let duration = now.timeIntervalSince(day.start)/Double(weights.count)
+        let scale = 4.8*1024*megabyte/weights.reduce(0,+)
+        for i in weights.indices {
+            let a = day.start.addingTimeInterval(duration*Double(i))
+            segments.append(IntervalUsage(start:a,end:a.addingTimeInterval(duration),bytes:weights[i]*scale))
+        }
+        let usage = DayUsage(day:day,intervals:segments,first:day.start,last:now)
+        return Activity(day:usage,offline:false,regions:[
+            RegionCount(code:"JP",count:28),RegionCount(code:"SG",count:11),RegionCount(code:direct,count:9)
+        ],items:[
+            Item(name:"chat.example",application:false,icon:nil,codes:["JP"],previous:"SG",id:"a"),
+            Item(name:AppDisplay.name("Terminal",path:nil),application:true,icon:"/System/Applications/Utilities/Terminal.app",codes:["JP"],previous:nil,id:"b"),
+            Item(name:"git.example",application:false,icon:nil,codes:[direct],previous:nil,id:"c"),
+            Item(name:AppDisplay.name("Music",path:nil),application:true,icon:"/System/Applications/Music.app",codes:[direct],previous:nil,id:"d")
+        ])
     }
 }

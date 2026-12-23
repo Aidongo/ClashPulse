@@ -1,6 +1,6 @@
 import SwiftUI
 import WidgetKit
-import OSLog
+
 
 private struct Entry: TimelineEntry {
     let date = Date()
@@ -21,44 +21,36 @@ private struct Provider: TimelineProvider {
     }
     private func sample(_ completion:@escaping (Entry)->Void) {
         DispatchQueue.global(qos:.utility).async {
-            var meter = Meter()
-            guard let first = try? Sample.fetch() else {
-                Logger(subsystem:"cn.arbin.ClashPulse",category:"widget").error("Local sample unavailable")
+            guard let (sample,day) = try? LedgerStore.local.refresh(fetch:{ try? Sample.fetch() }) else {
                 completion(Entry(data:.unavailable))
                 return
             }
-            _ = meter.update(first)
-            Thread.sleep(forTimeInterval:1)
-            let second = try? Sample.fetch()
-            guard let second else { completion(Entry(data:.unavailable)); return }
-            let result = Activity.snapshot(second,summary:meter.update(second))
-            Logger(subsystem:"cn.arbin.ClashPulse",category:"widget").info("Local snapshot ready")
-            completion(Entry(data:result))
+            let watches = WatchFile.local.load()
+            let enriched = sample.map { raw in
+                watches.contains(where:{$0.id.host == nil}) ? IdentityResolver().enrich(raw) : raw
+            }
+            completion(Entry(data:Activity.snapshot(enriched,day:day,watches:watches)))
         }
     }
 }
 
 private struct Face: View {
     @Environment(\.widgetFamily) var family
+    @Environment(\.widgetRenderingMode) var mode
     let entry: Entry
     var body: some View {
-        Group {
-            if family == .systemLarge {
-                Dashboard(data:entry.data,preview:entry.preview)
-            } else {
-                Card(summary:entry.data.summary,preview:entry.preview,direct:entry.data.direct,small:family == .systemSmall)
-            }
-        }
-        .containerBackground(for:.widget) { Ink.sky }
-        .widgetURL(URL(string:"clashpulse-local://connections"))
+        Card(data:entry.data,family:family == .systemLarge ? .large : family == .systemMedium ? .medium : .small,
+             mono:mode != .fullColor,preview:entry.preview)
+        .containerBackground(for:.widget) { Color(hex:0x0F1013) }
+        .widgetURL(Destination.dashboard.url)
     }
 }
 
 struct PulseWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind:Summary.kind,provider:Provider()) { Face(entry:$0) }
+        StaticConfiguration(kind:widgetKind,provider:Provider()) { Face(entry:$0) }
             .configurationDisplayName("Clash Pulse")
-            .description("查看活跃连接、上下行速度和进程分布。点击查看实时连接和节点。")
+            .description("查看当日流量、活动地区及关注项的出口。点击打开看板。")
             .supportedFamilies([.systemSmall,.systemMedium,.systemLarge])
             .contentMarginsDisabled()
             .containerBackgroundRemovable(false)

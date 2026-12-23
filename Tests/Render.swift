@@ -1,39 +1,50 @@
-import SwiftUI
 import AppKit
 
-@main struct Render {
-    @MainActor static func main() throws {
-        func png<V: View>(_ v: V, _ scale: CGFloat, _ path: String) throws {
-            let renderer = ImageRenderer(content:v)
-            renderer.scale = scale
-            guard let image = renderer.cgImage else { throw CocoaError(.fileWriteUnknown) }
-            let rep = NSBitmapImageRep(cgImage:image)
-            try rep.representation(using:.png,properties:[:])!.write(to: URL(fileURLWithPath:path))
-        }
-        let logo = ZStack {
-            RoundedRectangle(cornerRadius:52).fill(Ink.sky)
-            Path { p in
-                p.move(to:CGPoint(x:34,y:130))
-                for (x,y) in [(76,130),(105,59),(148,194),(177,115),(221,115)] {
-                    p.addLine(to:CGPoint(x:x,y:y))
-                }
-            }.stroke(LinearGradient(colors:[Ink.mint,Ink.blue],startPoint:.leading,endPoint:.trailing),
-                style:StrokeStyle(lineWidth:15,lineCap:.round,lineJoin:.round))
-        }.frame(width:216,height:216).frame(width:256,height:256)
-        for width in [16,32,128,256,512] {
+@main enum AppIconSet {
+    static func render(_ path: String, pixels: Int) throws -> Data {
+        let scale = CGFloat(pixels)
+        let rect = CGRect(x:0,y:0,width:scale,height:scale)
+        guard let svg = NSImage(contentsOfFile:path), svg.isValid,
+              let ctx = CGContext(data:nil,width:pixels,height:pixels,bitsPerComponent:8,bytesPerRow:pixels*4,
+                                  space:CGColorSpace(name:CGColorSpace.sRGB)!,
+                                  bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext:ctx,flipped:false)
+        svg.draw(in:rect,from:.zero,operation:.copy,fraction:1)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let cg = ctx.makeImage(),
+              let bytes = NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:])
+        else { throw CocoaError(.fileWriteUnknown) }
+        return bytes
+    }
+
+    // Store PNG representations directly. iconutil otherwise re-encodes
+    // the two smallest non-Retina slices in its legacy ARGB format.
+    static func record(_ tag: String, _ payload: Data) -> Data {
+        var length = UInt32(payload.count+8).bigEndian
+        return Data(tag.utf8)+Data(bytes:&length,count:4)+payload
+    }
+    static func main() throws {
+        let folder = URL(fileURLWithPath:".build/Pulse.iconset")
+        var entries = Data()
+        let tags = [(16,"icp4","ic11"),(32,"icp5","ic12"),(128,"ic07","ic13"),
+                    (256,"ic08","ic14"),(512,"ic09","ic10")]
+        for (width,base,retina) in tags {
             for scale in [1,2] {
-                let name = "icon_\(width)x\(width)" + (scale == 1 ? "" : "@2x")
-                try png(logo,CGFloat(width*scale)/256,".build/Pulse.iconset/\(name).png")
+                let pixels = width*scale
+                let variant = pixels <= 32 ? "icon-small" : "icon"
+                let data = try render("Docs/设计稿/图标/\(variant).svg",pixels:pixels)
+                let name = "icon_\(width)x\(width)" + (scale == 1 ? "" : "@2x") + ".png"
+                try data.write(to:folder.appendingPathComponent(name))
+                entries.append(record(scale == 1 ? base : retina,data))
             }
         }
-        let demo = Activity.demo
-        let big = Dashboard(data:demo,preview:true).frame(width:344,height:360).background(Ink.sky)
-            .clipShape(RoundedRectangle(cornerRadius:23,style:.continuous))
-        try png(big,2,".build/large.png")
-        let other = HStack {
-            Dashboard(data:.unavailable).frame(width:320,height:320).background(Ink.sky)
-            Dashboard(data:demo).frame(width:320,height:320).background(Ink.sky)
+        let file = URL(fileURLWithPath:CommandLine.arguments[1])
+        try record("icns",entries).write(to:file,options:.atomic)
+        guard let image = NSImage(contentsOf:file), image.isValid, image.representations.count == 10 else {
+            throw CocoaError(.fileReadCorruptFile)
         }
-        try png(other,1,".build/layout.png")
+        print("PASS icon set, 10 PNG representations")
     }
 }

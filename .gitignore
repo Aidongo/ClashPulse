@@ -50,6 +50,14 @@ captures/
 *.jpeg
 *.heic
 *.mov
-!Docs/卡片示例.png
-!Docs/大号组件示例.png
-!Docs/连接列表示例.png
+!Docs/设计稿/1-首页.png
+!Docs/设计稿/2-鼠标停在高峰.png
+!Docs/设计稿/3-点选应用.png
+!Docs/设计稿/4-连接明细.png
+!Docs/设计稿/5-添加关注.png
+!Docs/设计稿/6-断线.png
+!Docs/设计稿/7-桌面组件.png
+!Docs/设计稿/8-移到节点.png
+!Docs/设计稿/图标/icon-1024.png
+!Docs/看板示例.png
+!Docs/桌面组件示例.png
