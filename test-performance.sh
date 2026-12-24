@@ -15,17 +15,25 @@ for argument in "$@"; do
     if [[ "$argument" == "--ten-minutes" ]]; then mode="$mode-10m"; fi
 done
 binary=".build/performance-$mode"
-xcrun clang -O2 -c Sources/Read.c -o .build/PerfRead.o
-xcrun swiftc -j 2 -O -D PERFORMANCE -parse-as-library -target "$(uname -m)-apple-macosx14.0" -import-objc-header Sources/Read.h Sources/{App,Connections,Summary,Style,Identity,Traffic,Probe,Watches,Detection,Model,Chart,Dashboard,Details,Routing,Storage,System,Groups,WatchNavigation,Status}.swift Widget/Ledger.swift .build/PerfRead.o -lcurl -o "$binary"
+# Compile against a private fixture socket. No controller paths remain in this binary.
+fixture=$(mktemp -d .build/perf.XXXXXX)
+export PULSE_TEST_SOCKET="$fixture/fixture.sock"
+sed "s|/tmp/verge/verge-mihomo.sock|$PULSE_TEST_SOCKET|g" Sources/Read.c > "$fixture/Read.c"
+if grep -q /tmp/verge "$fixture/Read.c"; then exit 1; fi
+xcrun clang -O2 -ISources -c "$fixture/Read.c" -o "$fixture/Read.o"
+xcrun swiftc -j 2 -O -D PERFORMANCE -D LOG_FIXTURE -parse-as-library -target "$(uname -m)-apple-macosx14.0" -import-objc-header Sources/Read.h Sources/{App,Connections,Summary,Style,Identity,Traffic,Probe,Watches,Detection,Model,Chart,Dashboard,Details,Routing,Storage,System,Groups,WatchNavigation,Rejections,Status}.swift Widget/{Activity,Ledger}.swift "$fixture/Read.o" -lcurl -o "$binary"
 python3 - "$binary" "$@" <<'PY'
-import subprocess, time, sys, json
+import subprocess, time, sys, json, os
+sys.dont_write_bytecode=True
+from Tests.LogFixture import Fixture
+fixture = Fixture(os.environ["PULSE_TEST_SOCKET"])
 from pathlib import Path
 background = '--background' in sys.argv
 visible = '--visible-status' in sys.argv
 quick = '--quick' in sys.argv
 ten = '--ten-minutes' in sys.argv
 mode = ('background' if background else 'dashboard')+('-visible' if visible else '')+('-quick' if quick else '-10m' if ten else '')
-file = Path('.build/acceptance/performance-'+mode+'.txt')
+file = Path('.build/acceptance/3.3-performance-'+mode+'.txt')
 args = [sys.argv[1]] + (['--background-performance'] if background else []) + (['--quick-performance'] if quick else []) + (['--ten-minute-performance'] if ten else []) + (['--visible-status-performance'] if visible else [])
 with file.open('w') as log:
     child = subprocess.Popen(args, stdout=log, stderr=log)
@@ -54,11 +62,18 @@ with file.open('w') as log:
             measured = json.loads(line.removeprefix('PERFORMANCE '))
             summary.update(measured)
             summary['average_cpu_percent'] = measured['cpu_seconds']/measured['duration_seconds']*100
-    Path('.build/acceptance/performance-'+mode+'.json').write_text(json.dumps(summary,indent=2)+'\n')
+    Path('.build/acceptance/3.3-performance-'+mode+'.json').write_text(json.dumps(summary,indent=2)+'\n')
     print(json.dumps(summary))
     if child.returncode: raise SystemExit(child.returncode)
     if 'cpu_seconds' not in summary: raise SystemExit('FAIL missing process CPU measurement')
     if visible and not summary.get('status_visible'): raise SystemExit('FAIL visible status not measured')
     if quick and not 70 <= summary['duration_seconds'] <= 90: raise SystemExit('FAIL quick duration')
+    if background:
+        if fixture.requests or summary['stream_rejections']: raise SystemExit("FAIL background stream")
+    elif len(fixture.requests) != 1 or summary['stream_rejections'] < summary['duration_seconds']*4:
+        raise SystemExit("FAIL missing synthetic log traffic")
     if summary['stable_draws']: raise SystemExit('FAIL unstable icon')
+    if summary['stable_reloads']: raise SystemExit('FAIL unstable widget')
+    if visible and not quick and summary['duration_seconds'] < (1800 if background and not ten else 600): raise SystemExit('FAIL short measurement')
+    if summary['average_cpu_percent'] >= (0.5 if background else 5.0): raise SystemExit('FAIL CPU budget')
 PY

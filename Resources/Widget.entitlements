@@ -12,6 +12,8 @@
 	<array>
 		<string>/Library/Application Support/cn.arbin.ClashPulse/watches.plist</string>
 		<string>/Library/Application Support/cn.arbin.ClashPulse/usage.plist</string>
+		<string>/Library/Application Support/cn.arbin.ClashPulse/preferences.plist</string>
+		<string>/Library/Application Support/cn.arbin.ClashPulse/records.plist</string>
 	</array>
 </dict>
 </plist>

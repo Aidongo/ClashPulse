@@ -1,27 +1,25 @@
 import SwiftUI
 
 enum WatchPage: Hashable {
-    case apps, add, item(Subject), baseline(Subject), nodes(Subject), members(Subject), join(Subject,viaMembers:Bool)
+    case apps, add, item(Subject), baseline(Subject), members(Subject)
     var target: Subject? {
         switch self { case .apps,.add: return nil
-        case .item(let id),.baseline(let id),.nodes(let id),.members(let id),.join(let id,_): return id }
+        case .item(let id),.baseline(let id),.members(let id): return id }
     }
     var parent: Self {
         switch self {
         case .apps,.add,.item: return .apps
         case .baseline(let id),.members(let id): return .item(id)
-        case .nodes(let id): return .baseline(id)
-        case .join(let id,let via): return via ? .members(id) : .item(id)
         }
     }
     var depth: Int {
-        switch self { case .apps: return 0; case .add: return 1; case .item: return 2; case .baseline,.members: return 3; case .nodes,.join: return 4 }
+        switch self { case .apps: return 0; case .add: return 1; case .item: return 2; case .baseline,.members: return 3 }
     }
-    var isSearch: Bool { switch self { case .add,.join: return true; default: return false } }
+    var isSearch: Bool { switch self { case .add,.baseline,.members: return true; default: return false } }
 }
 
 extension ActualExit {
-    // Both the dim preview and the action must prefer direct over any
+    // Prefer direct over any
     // incidental measurement attached to a sampled connection.
     var suggestedBaseline: Expectation {
         if node == direct { return .node(direct) }
@@ -46,25 +44,37 @@ extension Monitor {
         guard next != page || (next == .apps && focus != nil) else { return }
         commitName()
         returnTask?.cancel()
+        if page.isSearch {
+            savedSearch[page] = SearchPosition(query:search,cursor:cursor,offset:searchList?.contentView.bounds.minY ?? 0)
+            searchList = nil
+        }
         let switched = next.target != nil && page.target != nil && next.target != page.target
         pageDirection = switched ? 0 : (next.depth - page.depth).signum()
         let target = next.target.map(Focus.item)
         if target != focus { focus = target }
         page = next
         inputError = ""
-        if next.isSearch { search = ""; cursor = 0; freezeCandidates() }
+        if next.isSearch {
+            let saved = savedSearch[next]
+            search = saved?.query ?? ""
+            freezeCandidates()
+            let count = baselineOptions?.count ?? candidateOrder.count
+            cursor = max(0,min(saved?.cursor ?? 0,count-1))
+        }
         else { candidateOrder = []; search = "" }
         if case .item = next { system.refreshPermission(); system.refreshLogin() }
     }
     func showAdd() { resetInspection(); navigate(page == .add ? .apps : .add) }
     func freezeCandidates(keepingOrder: Bool = false) {
         guard page.isSearch else { return }
+        if case .baseline = page { return }
+        if case .members = page, search.isEmpty { candidateOrder = []; return }
         let q = search.trimmingCharacters(in:.whitespacesAndNewlines)
         var result = [Subject](), seen = Set<Subject>()
         let existing = pageWatch.map { Set($0.members ?? [$0.id]) } ?? Set(watches.map(\.id))
         if page == .add, (q.isEmpty || "gpt chatgpt openai".localizedCaseInsensitiveContains(q)),
            !watches.contains(where: { $0.isGroup && Set(Self.gptMembers).isSubset(of:Set($0.members ?? [])) }) {
-            result.append(Self.gptID); seen.insert(Self.gptID)
+            result.append(Self.gptID); seen.insert(Self.gptID); seen.insert(.app("ChatGPT"))
         }
         if let host = domain(q) { result.append(.host(host)); seen.insert(.host(host)) }
         for row in traffic.rows {
@@ -81,11 +91,17 @@ extension Monitor {
         if ordered != candidateOrder { candidateOrder = ordered }
     }
     func chooseCandidate(_ id: Subject) {
-        if case .join(let target,_) = page { addMember(id,to:target); return }
+        if case .members(let target) = page {
+            search = ""; cursor = 0
+            addMember(id,to:target)
+            savedSearch[.members(target)] = nil
+            return
+        }
         guard page == .add else { return }
+        defer { if page != .add { savedSearch[.add] = nil } }
         if id == Self.gptID {
             guard !watches.contains(where:{$0.isGroup && Set(Self.gptMembers).isSubset(of:Set($0.members ?? []))}) else { return }
-            let watch = Watch(id:.group(UUID().uuidString),groupName:"GPT",members:Self.gptMembers)
+            let watch = Watch(id:.group(UUID().uuidString),groupName:"ChatGPT",members:Self.gptMembers)
             insert(watch)
         } else { add(id) }
     }
@@ -116,7 +132,7 @@ extension Monitor {
             value.groupName = name
         }
         if case .ip(let ip) = value.expected {
-            guard let normalized = normalizedIP(ip) else { inputError = "不是有效的 IP"; return false }
+            guard let normalized = normalizedIP(ip) else { inputError = "invalid"; return false }
             value.expected = .ip(normalized)
         }
         if case .node(let node) = value.expected, node.isEmpty { return false }
@@ -142,6 +158,7 @@ extension Monitor {
             try? await Task.sleep(for:.milliseconds(220))
             guard !Task.isCancelled, let self, self.page == from, self.contains(id) else { return }
             self.navigate(.item(id))
+            self.savedSearch[from] = nil
         }
     }
     private func modelRows(_ watch: Watch) -> [Line] {
@@ -218,7 +235,11 @@ extension Monitor {
                 let point = history.points[i]
                 history.points[i].values[.item(group.id)] = point.values[.item(id)]
                 history.points[i].shares[group.id] = point.shares[id]
-                if history.points[i].wrong.remove(id) != nil { history.points[i].wrong.insert(group.id) }
+                if history.points[i].wrong.remove(id) != nil {
+                    history.points[i].wrong.insert(group.id)
+                    history.points[i].incidentStarts[id] = nil
+                    history.points[i].incidentStarts[group.id] = point.incidentStarts[id]
+                }
             }
             traffic.history = history
             refreshGroups(); save(); navigate(.members(group.id)); reschedule(); onChange?()
@@ -245,6 +266,7 @@ extension Monitor {
         removal = RemovedWatch(watch:watch,index:i,route:routing.archive(watch),selected:focus == .item(id),active:activeWatches.remove(id) != nil)
         system.withdraw(watch.tokens); routing.remove(watch)
         watches.remove(at:i); navigate(.apps); refreshGroups(); save(); reschedule(); onChange?()
+        savedSearch = savedSearch.filter { $0.key.target != id }
         let nonce = removal!.nonce
         let expiry = DispatchWorkItem { [weak self] in
             guard self?.removal?.nonce == nonce else { return }
@@ -280,7 +302,7 @@ extension Monitor {
         routing = RouteMonitor()
         ledger = Ledger(); ledger.ledgerID = UUID().uuidString; ledger.clearedAt = date; ledger.running = true
         day = ledger.update(nil,at:date)
-        if all { editingName = nil; watches.removeAll(); navigate(.apps) }
+        if all { editingName = nil; watches.removeAll(); navigate(.apps); savedSearch = [:] }
         else { for i in watches.indices { watches[i].route = nil } }
         save(); reschedule(); onChange?()
     }
@@ -290,5 +312,58 @@ extension Watch {
     func manualAddress(_ exits: [ActualExit]) -> String? {
         guard case .ip(let address) = expected, !exits.contains(where:{ $0.location?.ip == address }) else { return nil }
         return address
+    }
+}
+
+struct BaselineOption: Identifiable {
+    let value: Expectation?
+    let name,region,kind,hint:String
+    var id:String { (kind == "IP" ? "i:" : "n:")+(value?.label ?? "") }
+}
+extension Monitor {
+    var searchPrompt:String { if case .baseline = page { return "节点或 IP" }; return "应用或域名" }
+    var baselineOptions:[BaselineOption]? {
+        guard case .baseline = page, let watch = pageWatch else { return nil }
+        let exits = currentExits(watch)
+        let q = search.trimmingCharacters(in:.whitespacesAndNewlines)
+        var options = [BaselineOption]()
+        let typed = normalizedIP(q)
+        if !q.isEmpty && (typed != nil || q.allSatisfy({ $0.isNumber || $0 == "." || $0 == ":" }) || q.contains(":")) {
+            guard let ip = typed else { return [] }
+            let region = exits.first(where:{$0.location?.ip == ip})?.region ?? ""
+            return [BaselineOption(value:.ip(ip),name:ip,region:region,kind:"IP",hint:"IP 变了就提醒")]
+        }
+        var seen = Set<String>()
+        if q.isEmpty {
+            for exit in exits where exit.node != direct {
+                guard let ip = exit.location?.ip,seen.insert(ip).inserted else { continue }
+                options.append(.init(value:.ip(ip),name:ip,region:exit.region,kind:"IP",hint:"IP 变了就提醒"))
+            }
+        }
+        if q.isEmpty,let ip = watch.manualAddress(exits) {
+            options.append(.init(value:.ip(ip),name:ip,region:watch.baselineRegion,kind:"IP",hint:"IP 变了就提醒"))
+        }
+        let usual = recommendedNode(watch,exits:exits)
+        seen = [direct]
+        let list = exits.map(\.node) + [usual?.node].compactMap { $0 } + (catalog ?? traffic.activeNodes).sorted()
+        let nodes = list.filter { !$0.hasPrefix("REJECT") && $0 != "未报告" && seen.insert($0).inserted }
+        let all = nodes.map { key in
+            exits.first(where:{$0.node == key}) ?? ActualExit(node:key,location:evidence.resolve(nil,node:key).location ?? watch.recorded(key))
+        }
+        let names = ExitName.labels(all)
+        for exit in all {
+            let name = names[exit.node] ?? exit.node, region = exit.region.nonempty ?? evidence.region(exit.node)
+            guard q.isEmpty || [name,exit.node,Region.name(region),region].contains(where:{$0.localizedCaseInsensitiveContains(q)}) else { continue }
+            let common = exit.node == usual?.node
+            let hint = common ? "近 7 天占 \(Int(((usual?.share ?? 0)*100).rounded()))%，换了节点才提醒" : "换了节点才提醒"
+            options.append(.init(value:.node(exit.node),name:name,region:region,kind:common ? "常用" : "节点",hint:hint))
+        }
+        if q.isEmpty || "直连 DIRECT".localizedCaseInsensitiveContains(q) {
+            options.append(.init(value:.node(direct),name:"直连",region:direct,kind:"",hint:"换了节点才提醒"))
+        }
+        if watch.expected != nil && (q.isEmpty || "不设".contains(q)) {
+            options.append(.init(value:nil,name:"不设",region:"",kind:"",hint:"不设基准"))
+        }
+        return options
     }
 }

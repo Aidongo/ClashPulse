@@ -41,6 +41,7 @@ struct Point {
     var counts = [String:Int]()
     var shares = [Subject:[String:Share]]()
     var wrong = Set<Subject>()
+    var incidentStarts = [Subject:Date]()
     var date: Date?
 
     func share(_ group: NodeGroup, focus: Focus?) -> Share {
@@ -265,10 +266,20 @@ struct Traffic {
 struct Rules: Decodable {
     struct Rule: Decodable {
         struct Extra: Decodable { let hitCount: Int? }
+        var type: String?, payload: String?
         let proxy: String
         let extra: Extra?
     }
     let rules: [Rule]
+    var counters: [String:Int] {
+        var values = [String:Int]()
+        for rule in rules where rule.proxy.hasPrefix("REJECT") {
+            let type = rule.type ?? "REJECT"
+            let key = rule.payload?.nonempty.map { type+"("+$0+")" } ?? type
+            values[key,default:0] += rule.extra?.hitCount ?? 0
+        }
+        return values
+    }
     var hits: Int? {
         let matching = rules.filter { $0.proxy == "REJECT" || $0.proxy.hasPrefix("REJECT-") }
         let counts = matching.compactMap { $0.extra?.hitCount }

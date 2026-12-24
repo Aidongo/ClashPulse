@@ -21,6 +21,7 @@ import Network
             return Sample(downloadTotal:flow.download,uploadTotal:flow.upload,connections:[flow])
         },systemEffects:false)
     }()
+    private var measuredRejections = 0
     private let performanceStarted = uptime()
     private var performanceWarmup: (draws: Int,reloads: Int)?
     #else
@@ -41,13 +42,28 @@ import Network
     private var lastOnline: Bool?
     private var lastIcon: IconContent?
     private struct IconContent: Equatable { let wrong, dark: Bool }
-    private struct WidgetContent: Encodable {
-        let online, wrong: Bool
-        let watches: [Watch]
-        let ledgerID: String?
-        let running: Bool?
+    // Compare only the six rows the extension will render. Route history,
+    // notification metadata and unused watch fields need no timeline reload.
+    private struct WidgetRow:Equatable {
+        let id, name:String
+        let app, icon, code, previous, ip:String?
+        let group, wrong, missing, inactive:Bool
+        init(_ item:Activity.Item,showIP:Bool) {
+            id = item.id; name = item.name; app = item.app; icon = item.icon
+            code = item.codes.first?.nonempty
+            previous = item.wrong ? item.previous : nil
+            ip = showIP ? item.ip : nil
+            group = item.group; wrong = item.wrong; missing = item.missing; inactive = item.inactive
+        }
     }
-    private var widgetContent: Data?
+    private struct WidgetContent:Equatable {
+        let online:Bool
+        let rows:[WidgetRow]
+        let ledgerID:String?
+        let running:Bool?
+        let showIP:Bool
+    }
+    private var widgetContent:WidgetContent?
     private var widgetRefreshQueued = false
     #if INTERACTION || PERFORMANCE
     private(set) var statusDrawCount = 0
@@ -125,7 +141,11 @@ import Network
         monitor.refreshWidgets = { [weak self] in self?.reload() }
         monitor.system.refreshLogin()
         installStatus()
+        #if !PERFORMANCE
+        // Real path and wake events reset the flow meter. A constant synthetic
+        // workload must not receive those events from the host machine.
         observeSystem()
+        #endif
         monitor.start()
         if login { backgroundRefresh = true; return }
         if CommandLine.arguments.contains("--register-widget") { route(.refresh); return }
@@ -149,19 +169,20 @@ import Network
         }
     }
     private func refreshWidgets() {
-        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
-        let content = WidgetContent(online:monitor.traffic.online,wrong:lastWrong ?? false,watches:monitor.watches,
-                                    ledgerID:monitor.ledger.ledgerID,running:monitor.ledger.running)
-        guard let data = try? encoder.encode(content), data != widgetContent else { return }
+        let online = monitor.traffic.online
+        let sample = online ? Sample(downloadTotal:0,uploadTotal:0,connections:monitor.traffic.rows.map(\.connection)) : nil
+        let snapshot = Activity.snapshot(sample,day:monitor.day,watches:monitor.watches,records:monitor.routing.records)
+        let showIP = monitor.system.preferences.widgetIP ?? true
+        let content = WidgetContent(online:online,rows:snapshot.items.map { WidgetRow($0,showIP:showIP) },
+                                    ledgerID:monitor.ledger.ledgerID,running:monitor.ledger.running,showIP:showIP)
+        guard content != widgetContent else { return }
         #if PERFORMANCE
-        let before = widgetContent.flatMap { try? JSONSerialization.jsonObject(with:$0) as? [String:Any] } ?? [:]
-        let after = (try? JSONSerialization.jsonObject(with:data) as? [String:Any]) ?? [:]
-        let changed = Set(before.keys).union(after.keys).sorted().filter { key in
-            !NSArray(array:[before[key] ?? NSNull()]).isEqual(to:[after[key] ?? NSNull()])
-        }
-        print("widget content changed",Int(uptime()-performanceStarted),changed.joined(separator:","))
+        print("widget display changed",Int(uptime()-performanceStarted),
+              "online",content.online,"running",content.running == true,
+              "inactive",content.rows.filter(\.inactive).count,
+              "alerts",content.rows.filter(\.wrong).count)
         #endif
-        widgetContent = data
+        widgetContent = content
         #if INTERACTION || PERFORMANCE
         widgetReloadCount += 1
         #endif
@@ -180,7 +201,8 @@ import Network
         backgroundRefresh = false
         if monitor.details { monitor.toggleDetails() }
         monitor.resetInspection()
-        if let focus = target.focus(in:monitor.watches), case .item(let id) = focus { monitor.navigate(.item(id)) }
+        if target == .add { monitor.navigate(.add) }
+        else if let focus = target.focus(in:monitor.watches), case .item(let id) = focus { monitor.navigate(.item(id)) }
         else { monitor.navigate(.apps) }
         show()
     }
@@ -229,6 +251,7 @@ import Network
         monitor.start()
         #if PERFORMANCE
         DispatchQueue.main.asyncAfter(deadline:.now()+(CommandLine.arguments.contains("--quick-performance") ? 75 : 605)) {
+            self.measuredRejections = self.monitor.stream?.buffer?.snapshot().1.reduce(0) { $0+$1.count } ?? 0
             print("sample window seconds",Int(self.monitor.traffic.now-(self.monitor.traffic.history.points.first?.time ?? self.monitor.traffic.now)))
             self.window?.performClose(nil)
             if !CommandLine.arguments.contains("--background-performance") { NSApp.terminate(nil) }
@@ -262,11 +285,22 @@ import Network
         edit.addItem(withTitle:"粘贴",action:#selector(NSText.paste(_:)),keyEquivalent:"v")
         edit.addItem(withTitle:"删除",action:#selector(NSText.delete(_:)),keyEquivalent:"")
         edit.addItem(withTitle:"全选",action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
+        let display = submenu("显示")
+        let ip = display.addItem(withTitle:"在组件中显示 IP",action:#selector(toggleIP(_:)),keyEquivalent:"")
+        ip.state = (monitor.system.preferences.widgetIP ?? true) ? .on : .off
+        ip.target = self
         let windows = submenu("窗口")
         windows.addItem(withTitle:"最小化",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
         windows.addItem(withTitle:"缩放",action:#selector(NSWindow.performZoom(_:)),keyEquivalent:"")
         NSApp.mainMenu = bar
         NSApp.windowsMenu = windows
+    }
+    @objc func toggleIP(_ sender:NSMenuItem) {
+        let enabled = !(monitor.system.preferences.widgetIP ?? true)
+        monitor.system.preferences.widgetIP = enabled
+        monitor.system.save()
+        sender.state = enabled ? .on : .off
+        reload(immediate:true)
     }
     func windowWillClose(_ notification: Notification) {
         if let keyboard { NSEvent.removeMonitor(keyboard); self.keyboard = nil }
@@ -310,7 +344,7 @@ import Network
         let cpu = Double(usage.ru_utime.tv_sec+usage.ru_stime.tv_sec)+Double(usage.ru_utime.tv_usec+usage.ru_stime.tv_usec)/1_000_000
         let result: [String:Any] = ["duration_seconds":uptime()-performanceStarted,"cpu_seconds":cpu,
             "status_visible":status?.isVisible == true,"status_draws":statusDrawCount,"widget_reloads":widgetReloadCount,
-            "stable_draws":stableDraws,"stable_reloads":stableReloads,
+            "stream_rejections":measuredRejections,"stable_draws":stableDraws,"stable_reloads":stableReloads,
             "polls":monitor.pollCount,"probes":monitor.probeCount,"synthetic":true]
         if let data = try? JSONSerialization.data(withJSONObject:result,options:.sortedKeys),let text = String(data:data,encoding:.utf8) { print("PERFORMANCE "+text) }
         try? FileManager.default.removeItem(at:performanceFolder)
@@ -333,13 +367,13 @@ import Network
         updateStatus()
     }
     private func updateStatus() {
-        let wrong = monitor.routing.results.values.contains { $0.status == .wrong || !$0.wrong.isEmpty || $0.status == .missing }
+        let wrong = monitor.routing.results.values.contains { $0.alert || $0.status == .missing }
         let online = monitor.traffic.online
         let changed = wrong != lastWrong || online != lastOnline
         lastWrong = wrong; lastOnline = online
         if let button = status?.button {
             // Template icons let the menu bar choose their color. Only the
-            // amber version depends on appearance; cache before touching AppKit
+            // red version depends on appearance; cache before touching AppKit
             // because assigning an image can notify effectiveAppearance again.
             let icon = IconContent(wrong:wrong && online,dark:wrong && online && button.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua)
             let alpha = online ? 1.0 : 0.35

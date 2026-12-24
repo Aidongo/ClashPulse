@@ -15,7 +15,7 @@ xcrun swiftc -j 2 -parse-as-library Tests/Render.swift -o .build/render
 cp "$app/Contents/Resources/Pulse.icns" "$extension/Contents/Resources/Pulse.icns"
 xcrun clang -O2 -c Sources/Read.c -o .build/Read.o
 xcrun swiftc -j 2 -O "${shared[@]}" -application-extension -D WIDGET -Xlinker -e -Xlinker _NSExtensionMain -Xlinker -u -Xlinker _main Sources/Card.swift .build/WidgetRead.o -lcurl Widget/Activity.swift Widget/Ledger.swift Widget/Widget.swift -o "$extension/Contents/MacOS/PulseWidget"
-xcrun swiftc -j 2 -O "${shared[@]}" Sources/{App,Details,Dashboard,Model,Probe,Detection,Chart,Traffic,System,Groups,WatchNavigation,Status}.swift Widget/Ledger.swift .build/Read.o -lcurl -o "$app/Contents/MacOS/ClashPulse"
+xcrun swiftc -j 2 -O "${shared[@]}" Sources/{App,Details,Dashboard,Model,Probe,Detection,Chart,Traffic,System,Groups,WatchNavigation,Rejections,Status}.swift Widget/{Activity,Ledger}.swift .build/Read.o -lcurl -o "$app/Contents/MacOS/ClashPulse"
 codesign --force --sign - --entitlements Resources/Widget.entitlements "$extension"
 codesign --force --sign - "$app"
 # In-place rebuilds can leave the directory mtimes used by the icon cache unchanged.

@@ -31,8 +31,8 @@ import QuartzCore
             m.showAdd()
         case "base": m.page = .baseline(id)
         case "mem": m.page = .members(id)
-        case "nodes": m.page = .nodes(id)
-        case "join": m.page = .join(id,viaMembers:true); m.freezeCandidates()
+        case "nodes": m.page = .baseline(id); m.search = "东京"
+        case "join": m.page = .members(id); m.search = "new.example"
         case "denied": m.system.fixture(permission:.denied,login:true)
         case "login-off": m.system.fixture(permission:.authorized,login:false)
         case "muted": m.mute(m.watches[0].linkToken)
@@ -105,7 +105,7 @@ extension Interaction {
         click("action:add"); check(m.page == .add && m.cursor == 0,"B1 add page")
         check(m.candidates.first?.id == Monitor.gptID,"B1 GPT first")
         click("candidate:0"); let watch = m.watches[0]
-        check(m.page == .item(watch.id) && watch.title == "GPT","B1 added immediately at top")
+        check(m.page == .item(watch.id) && watch.title == "ChatGPT","B1 added immediately at top")
         click("action:now")
         check(clicks == 3 && m.watches[0].expected == .ip(Demo.jp.ip),"B1 exactly three native clicks")
         let reopened = Monitor(file:file,source:{nil})
@@ -114,21 +114,20 @@ extension Interaction {
         let id = watch.id
         click("action:base")
         check(m.page == .baseline(id),"B2 detail to baseline")
-        click("action:nodes")
-        check(m.page == .nodes(id),"B2 other nodes")
-        click("option:"+direct,settle:0.09)
-        check(m.watches[0].expected == .node(direct) && m.page == .nodes(id),"B4 immediate check before auto-return")
+        check(m.baselineOptions?.contains(where:{$0.value == .node(direct)}) == true,"B2 direct in baseline list")
+        click("option:直连",settle:0.09)
+        check(m.watches[0].expected == .node(direct) && m.page == .baseline(id),"B4 immediate check before auto-return")
         runLoop(0.6)
         check(m.page == .item(id),"B4 auto-return")
         click("details:members")
         check(m.page == .members(id),"B2 members")
-        click("action:join")
-        check(m.page == .join(id,viaMembers:true),"B2 via members")
-        key(53,m); key(53,m)
+        m.search = "new.example"; key(36,m)
+        check(m.page == .members(id) && m.search.isEmpty && m.watches[0].members?.last == .host("new.example"),"B2 inline join")
+        key(53,m)
         check(m.page == .item(id),"B2 back via members")
         m.showAdd()
         check(!m.candidateOrder.contains(Monitor.gptID),"B2 complete preset not suggested twice")
-        for (page,parent) in [(WatchPage.baseline(id),WatchPage.item(id)),(.nodes(id),.baseline(id)),(.members(id),.item(id)),(.join(id,viaMembers:true),.members(id)),(.join(id,viaMembers:false),.item(id)),(.item(id),.apps),(.add,.apps)] {
+        for (page,parent) in [(WatchPage.baseline(id),WatchPage.item(id)),(.members(id),.item(id)),(.item(id),.apps),(.add,.apps)] {
             m.navigate(page); m.escape(); check(m.page == parent,"B2 enter/back \(page)")
         }
         m.navigate(.baseline(id)); m.select(.item(watch.id),acknowledge:true)
@@ -136,9 +135,9 @@ extension Interaction {
         m.select(.item(watch.id),acknowledge:true); check(m.page == .item(id),"B2 select watch")
         m.select(.nodes([Demo.japan])); check(m.page == .apps && m.focus == .nodes([Demo.japan]),"B2 node returns apps and focuses chart")
         m.navigate(.baseline(id)); m.setBaseline(.node(Demo.japan),for:id)
-        for i in 0..<20 { m.navigate(i%2 == 0 ? .nodes(id) : .members(id)) }
-        m.navigate(.join(id,viaMembers:true)); runLoop(0.6)
-        check(m.page == .join(id,viaMembers:true),"B9 delayed baseline return cannot override last of20")
+        for i in 0..<20 { m.navigate(i%2 == 0 ? .baseline(id) : .members(id)) }
+        m.navigate(.item(id)); m.navigate(.members(id)); runLoop(0.6)
+        check(m.page == .members(id),"B9 delayed baseline return cannot override last of20")
         check(m.pageDirection == 1 && Motion.offset(direction:1,reduced:true) == 0 && Motion.offset(direction:-1,reduced:false) == -56,"B9 reduced motion fades without translation")
         m.escape()
         check(m.pageDirection == -1 && Motion.offset(direction:m.pageDirection,reduced:true) == 0,"B9 reduced back")
@@ -152,7 +151,7 @@ extension Interaction {
         key(36,m); runLoop(0.4)
         check(m.page == .item(keyboardID) && m.watches[0].expected == .node(direct),"B7 keyboard-compatible baseline")
         click("details:members")
-        check(m.page == .join(keyboardID,viaMembers:false),"B2 single joins directly")
+        check(m.page == .members(keyboardID),"B2 single joins directly")
         key(53,m); runLoop(0.5)
         check(m.page == .item(keyboardID) && frames["details:name"] == nil,"B2 single returns to immutable detail")
         let first = m.watches[0], second = m.watches[1]
@@ -163,7 +162,7 @@ extension Interaction {
         }
         runLoop(0.5)
         check(m.page == .apps && frames["pane:header"] == nil && frames["search:header"] == nil && frames["details:members"] == nil,"B9 one final view")
-        print("PASS B1 native3click restart; B2 all7pages/back; B7 search Enter; B9 rapid20 last wins/reduced56->0")
+        print("PASS B1 native3click restart; B2 all5pages/back; B7 search Enter; B9 rapid20 last wins/reduced56->0")
     }
     static func migration32() throws {
         let folder = URL(fileURLWithPath:".build/migration32-\(UUID().uuidString)")
@@ -187,7 +186,7 @@ extension Interaction {
         point.wrong.insert(old.id)
         m.traffic.history.points = [point]
         m.activeWatches.insert(old.id)
-        m.navigate(.join(old.id,viaMembers:false)); m.addMember(.host("second.example"),to:old.id)
+        m.navigate(.members(old.id)); m.addMember(.host("second.example"),to:old.id)
         let group = m.watches[1], archive = m.routing.archive(group)
         check(group.isGroup && group.title == old.title && group.expected == old.expected && group.reference == old.reference && group.last == old.last && group.change == old.change && group.nodes == old.nodes && group.reminders == old.reminders && group.mutedUntil == old.mutedUntil && group.route == old.route,"B5 conversion retains every Watch field")
         check(m.traffic.current?.value(.item(group.id)).down == 40 && m.traffic.current?.shares[group.id]?[Demo.japan]?.count == 1 && m.traffic.current?.wrong == [group.id] && m.activeWatches == [group.id],"B5 chart history and active selection migrate")
@@ -254,7 +253,7 @@ extension Interaction {
             check(m.watches[0].expected == (value == .ip("2001:0db8:1234:5678:90ab:cdef:1234:5678") ? .ip("2001:db8:1234:5678:90ab:cdef:1234:5678") : value),"B4 option saves")
         }
         let previous = m.watches[0].expected; m.setBaseline(.ip("999.1.2.3"),for:id)
-        check(m.watches[0].expected == previous && m.inputError == "不是有效的 IP","B4 invalid stays without saving")
+        check(m.watches[0].expected == previous && m.inputError == "invalid","B4 invalid stays without saving")
         m.setBaseline(nil,for:id,returnAfter:false); check(m.watches[0].expected == nil,"B4 none")
         let rec = Demo32.model("recommended"), configured = rec.watches[0]
         check(rec.recommendedNode(configured,exits:rec.currentExits(configured))?.share == 0.92 && configured.expected == .ip(Demo.jp.ip),"B4 optional recommendation")
@@ -297,6 +296,9 @@ extension Interaction {
         m.accept(Sample(downloadTotal:100,uploadTotal:0,connections:Demo.rows(80).map(\.connection).reversed()),time:300)
         runLoop(0.12)
         check(y > 0 && abs(list.contentView.bounds.minY-y)<0.5 && order == m.candidateOrder && window.firstResponder === editor,"B8 nonempty scroll + row order + focus retained")
+        m.navigate(.item(m.watches[0].id)); runLoop(0.5); m.showAdd(); runLoop(0.5)
+        guard let restoredList = findList(host),let editor = window.firstResponder as? NSTextView else { check(false,"C5 restored editor"); return }
+        check(abs(restoredList.contentView.bounds.minY-y)<0.5,"C5 return restores exact scroll offset")
         editor.insertText("typed.example",replacementRange:NSRange(location:NSNotFound,length:0))
         let before = m.candidates.map(\.id), responder = window.firstResponder
         for i in 0..<4 {
@@ -305,6 +307,8 @@ extension Interaction {
             check(m.search == "typed.example" && window.firstResponder === responder && editor.string == "typed.example","B8 refresh preserves search/focus")
         }
         check(m.candidates.prefix(before.count).map(\.id) == before,"B8 frozen row order")
+        m.navigate(.item(m.watches[0].id)); runLoop(0.5); m.showAdd(); runLoop(0.5)
+        check((window.firstResponder as? NSTextView)?.string == "typed.example","C5 return restores search and focus")
         m.navigate(.item(m.watches[0].id)); runLoop(0.5)
         // The group-name and IP fields use stable @State and identities. Exercise
         // them as native text editors, then refresh while editing and scrolling.
@@ -326,8 +330,6 @@ extension Interaction {
         } else { check(false,"B8 name native editor") }
         group.navigate(.baseline(Demo31.id)); runLoop(0.5)
         check(group.watches[0].title == "仍在输入的组名","B5 focus loss commits name")
-        let ipButton = layoutFrames32(group)["action:ip"]!
-        clickAt(ipButton.midX,ipButton.midY); runLoop(0.2)
         guard let input = window.firstResponder as? NSTextView else { check(false,"B8 IP editor"); return }
         input.selectAll(nil); input.insertText("2001:db8::abcd",replacementRange:NSRange(location:NSNotFound,length:0))
         let first = window.firstResponder
@@ -337,12 +339,12 @@ extension Interaction {
         let old = group.watches[0].expected
         input.doCommand(by:#selector(NSResponder.insertNewline(_:))); runLoop(0.3)
         input.setSelectedRange(NSRange(location:input.string.utf16.count,length:0))
-        check(group.inputError == "不是有效的 IP" && group.page == .baseline(Demo31.id) && group.watches[0].expected == old,"B4 native invalid IP")
+        check(group.baselineOptions?.isEmpty == true && group.page == .baseline(Demo31.id) && group.watches[0].expected == old,"B4 native invalid IP")
         host.layoutSubtreeIfNeeded()
         let bitmap = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:2280,pixelsHigh:1480,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
         bitmap.size = size; host.cacheDisplay(in:host.bounds,to:bitmap)
-        try bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:".build/acceptance/3.2-invalid.png"))
-        print("PASS B8 native search/name/IP editors and focus survive2s refresh, frozen order, offline page retained")
+        try bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:".build/acceptance/3.3-regression-invalid.png"))
+        print("PASS B8 page return restores scroll/search/focus; native search/name/IP editors and focus survive2s refresh, frozen order, offline page retained")
     }
     static func layoutFrames32(_ model: Monitor,width:Double = 1140,height:Double = 740,scroll:Bool = false) -> [String:CGRect] {
         var f = [String:CGRect]()
@@ -377,7 +379,7 @@ extension Interaction {
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         runLoop(0.12)
-        let secondRow = CGRect(x:24,y:Layout(width:width,height:height).split+44+34,width:width/2-48,height:34)
+        let secondRow = CGRect(x:24,y:Layout(width:width,height:height).split+44+36,width:width/2-48,height:36)
         let bitmap = host.bitmapImageRepForCachingDisplay(in:secondRow)!
         host.cacheDisplay(in:secondRow,to:bitmap)
         return bitmap
@@ -417,7 +419,7 @@ extension Interaction {
         long.watches[0].expected = .node(wide)
         let hinted = layoutFrames32(long,width:width,height:height)
         let hintName = hinted[token+":name"]!
-        check(hintName.width >= 60 && hintName.width < name.width,"B11 hint reserves 60pt for title")
+        check(hintName.width >= 60 && hintName.width == name.width,"B11 removed hint leaves all space for title")
         for map in [f,hinted] {
             for w in long.watches {
                 check(abs(map[w.linkToken+":flag"]!.maxX-flag.maxX)<0.5 && abs(map[w.linkToken+":ip"]!.maxX-f[token+":ip"]!.maxX)<0.5,"B11 name never displaces flag or IP")
@@ -461,11 +463,11 @@ extension Interaction {
                 check(columns.count == 3 && columns.allSatisfy { abs($0.minX-columns[0].minX)<0.5 && abs($0.maxX-columns[0].maxX)<0.5 },"B11 actual "+field+" columns")
             }
             let labels = ["现在","基准","提醒","包含"].compactMap { f["label:"+$0] }
-            check(labels.count == 4 && labels.allSatisfy { abs($0.width-76)<0.5 && abs($0.minX-labels[0].minX)<0.5 },"B11 label76 aligned")
+            check(labels.count == 4 && labels.allSatisfy { abs($0.width-(width == 720 ? 48 : 63))<0.5 && abs($0.minX-labels[0].minX)<0.5 },"B11 label48/63 aligned")
             let ips = m.watches.compactMap { f[$0.linkToken+":ip"] }
             check(ips.count == 3 && ips.allSatisfy { abs($0.maxX-ips[0].maxX)<0.5 },"B11 left IP aligned")
             let topRow = f["watch:"+m.watches[0].linkToken]!
-            check(abs(topRow.midY-labels[0].midY)<0.5 && abs(topRow.height-34)<0.5,"B11 row centers and height")
+            check(abs(topRow.midY-labels[0].midY)<0.5 && abs(topRow.height-36)<0.5,"B11 row centers and height")
             let header = f["pane:header"]!, add = f["action:add"]!
             check(abs(header.minY-add.minY+4)<0.5,"B11 prototype heading top508 vs512")
             for state in ["add","item","set","bad","base","mem"] {
@@ -476,19 +478,15 @@ extension Interaction {
                     let right = [bounds["details:actual-0:ip"]!.maxX,bounds["details:chevron"]!.maxX,capsule.maxX]
                     check(capsule.size == CGSize(width:30,height:18) && right.allSatisfy { abs($0-width+32)<=0.5 } && right.max()!-right.min()! <= 0.5,"B11 capsule, IP, chevron right")
                     evidence.append("\(Int(width)) \(state) IP/chevron/capsule right=\(right)")
-                    if state == "bad" {
-                        let gap = capsule.minX-bounds["details:mute"]!.maxX
-                        check(abs(gap-(width == 720 ? 6 : 12))<0.5,"B11 mute to actual capsule")
-                        evidence.append("\(Int(width)) mute gap=\(gap)")
-                    }
+                    if state == "bad" { check(bounds["details:mute"] == nil,"B11 mute is in menu") }
                 }
                 let first = bounds["watch:"+pageModel.watches[0].linkToken]!
                 let key = ["add":"candidate:0","base":"option:"+Demo.jp.ip,"mem":"memberRow:Terminal"][state] ?? "label:现在"
                 let right = bounds[key]!
-                check(abs(first.midY-right.midY)<0.5 && abs(first.height-34)<0.5 && right.minX > width/2 && right.maxX <= width,"B11 first row "+state)
+                check(abs(first.midY-right.midY)<0.5 && abs(first.height-36)<0.5 && right.minX > width/2 && right.maxX <= width,"B11 first row "+state)
                 evidence.append("\(Int(width)) \(state) left=\(first) right=\(right)")
             }
-            evidence.append("\(Int(width)): labels width76, flag/name/IP errors<0.5, pane header \(header), left add \(add)")
+            evidence.append("\(Int(width)): labels width48/63, flag/name/IP errors<0.5, pane header \(header), left add \(add)")
             m.page = .members(Demo31.id)
             m.watches[0].members = (0..<12).map { .host("member-\($0).example") }
             let top = layoutFrames32(m,width:width,height:640)
@@ -498,17 +496,17 @@ extension Interaction {
             check(last.maxY <= viewport.maxY-15.5 && last.minY >= viewport.minY && bottom["members:fade"] == nil,"B11 last row scrolls with16pt margin")
             evidence.append("members bottom \(last.maxY), viewport \(viewport.maxY), bottom>=16, fade disappears")
         }
-        try evidence.joined(separator:"\n").write(toFile:".build/acceptance/3.2-列对齐.txt",atomically:true,encoding:.utf8)
-        print("PASS B11 1140/720 label76 rows34 flag/name/IP<0.5, scroll bottom16 fade")
+        try evidence.joined(separator:"\n").write(toFile:".build/acceptance/3.3-regression-列对齐.txt",atomically:true,encoding:.utf8)
+        print("PASS B11 1140/720 label48/63 rows36 flag/name/IP<0.5, scroll bottom16 fade")
     }
     // Sample the last illuminated pixel in each row in the actual 2x PNG.
     // Glyph side bearings and capsule bounds can differ by a device pixel.
     static func verifyRightEdge(_ filename:String,sheet:Bool) throws {
         let url = URL(fileURLWithPath:".build/acceptance/"+filename+".png")
         let bitmap = NSBitmapImageRep(data:try Data(contentsOf:url))!
-        let edge = (sheet ? 1158 : 688)*2, reminder = (sheet ? 679 : 545)*2
+        let edge = (sheet ? 1158 : 688)*2, reminder = (sheet ? 684 : 550)*2
         var pixel = [Int](repeating:0,count:bitmap.samplesPerPixel)
-        let positions: [Double] = [reminder-136,reminder-68,reminder].map { center in
+        let positions: [Double] = [reminder-144,reminder-72,reminder].map { center in
             for x in stride(from:edge+20,through:edge-80,by:-1) {
                 for y in (center-22)..<(center+22) {
                     bitmap.getPixel(&pixel,atX:x,y:y)
@@ -521,7 +519,7 @@ extension Interaction {
         check(positions.min()! > 0 && positions.max()!-positions.min()! <= 0.5,"B11 actual pixels within 0.5pt "+filename)
     }
     static func captures32() throws {
-        var index = ["# 3.2 截图索引","","全部为虚构连接、节点及文档专用 IP。使用产品原生 SwiftUI 视图渲染，2 倍图。","","| 文件 | 像素 | 内容 |","| --- | --- | --- |"]
+        var index = ["# 3.3 回归截图索引","","全部为虚构连接、节点及文档专用 IP。使用产品原生 SwiftUI 视图渲染，2 倍图。","","| 文件 | 像素 | 内容 |","| --- | --- | --- |"]
         let names = ["add":"添加","item":"未设基准","set":"已设基准","bad":"走错","base":"选择基准","mem":"包含","multiple":"三个出口","unknown":"不确定","missing":"基准节点已不存在","denied":"系统通知未开启","login-off":"开机启动已关","muted":"今天已静音","undo":"撤销提示","long":"长名称和 IPv6","idle":"没有流量","nodes":"其他节点","join":"加入成员","single":"单项详情","browser":"浏览器提示","recent":"最近走错","recommended":"常用节点 92%","completely-unknown":"完全未知，按钮禁用"]
         func capture(_ state:String,_ filename:String,width:Double = 1140,height:Double = 740,sheet:Bool = false) throws {
             let m = Demo32.model(state)
@@ -536,31 +534,31 @@ extension Interaction {
             index.append("| [\(filename)](\(filename).png) | \(Int((sheet ? 1240 : width)*2))×\(Int((sheet ? 880 : height)*2)) | \(names[state] ?? state) |")
         }
         for (state,name) in [("add","1-添加"),("item","2-未设基准"),("set","3-已设基准"),("bad","4-走错"),("base","5-选基准"),("mem","6-包含")] {
-            try capture(state,"3.2-"+name,sheet:true)
-            try capture(state,"3.2-720-"+name,width:720,height:640)
+            try capture(state,"3.3-regression-"+name,sheet:true)
+            try capture(state,"3.3-regression-720-"+name,width:720,height:640)
         }
-        for state in ["multiple","unknown","missing","denied","login-off","muted","undo","long","idle","nodes","join","single","browser","recent","recommended","completely-unknown"] { try capture(state,"3.2-"+state); try capture(state,"3.2-720-"+state,width:720,height:640) }
-        index.append("| [非法 IP](3.2-invalid.png) | 2280×1480 | 原生回车提交后仍在输入框 |")
-        try png(HStack(spacing:20) { ForEach([SizeClass.small,.medium,.large],id:\.self) { family in Card(data:.demo,family:family,placeholder:true).frame(width:family == .small ? 164 : 344,height:family == .large ? 344 : 164).background(Ink.bg) } }.padding(20).background(Ink.panel),"3.2-组件占位",size:CGSize(width:932,height:384))
-        index.append("| [组件占位](3.2-组件占位.png) | 1864×768 | 只有中性矩形、圆形和直线 |")
-        index.append("| [README](3.2-README.png) | 2280×1480 | 看板示例 |")
+        for state in ["multiple","unknown","missing","denied","login-off","muted","undo","long","idle","nodes","join","single","browser","recent","recommended","completely-unknown"] { try capture(state,"3.3-regression-"+state); try capture(state,"3.3-regression-720-"+state,width:720,height:640) }
+        index.append("| [非法 IP](3.3-regression-invalid.png) | 2280×1480 | 原生回车提交后仍在输入框 |")
+        try png(Card(data:.demo,placeholder:true).background(Ink.bg),"3.3-regression-组件占位",size:CGSize(width:344,height:344))
+        index.append("| [组件占位](3.3-regression-组件占位.png) | 688×688 | 中性图形 |")
+        index.append("| [README](3.3-regression-README.png) | 2280×1480 | 看板示例 |")
         index += ["","## 按验收项查看","","B1–B3 对应 1–3、multiple、completely-unknown 与 single。B2 另见 5、6、nodes、join。B4 对应 5、recommended、long 和 invalid。B5 对应 6、single、browser 和 undo，数据恢复见报告。B6 对应 4、unknown、missing、denied、login-off、muted、idle、recent。B7–B10 的输入、辅助功能、动效与性能见报告及原始日志。B11 对应 1–6 与 720 同名图，另见列坐标。B12、B13 见术语检查与兼容日志。B14 对应组件占位。"]
-        try index.joined(separator:"\n").write(toFile:".build/acceptance/3.2-截图索引.md",atomically:true,encoding:.utf8)
+        try index.joined(separator:"\n").write(toFile:".build/acceptance/3.3-regression-截图索引.md",atomically:true,encoding:.utf8)
         let picture = ZStack(alignment:.topLeading) { Dashboard(model:Demo32.model("set")); HStack(spacing:8) { ForEach([0xFF5F57,0xFEBC2E,0x28C840],id:\.self) { Circle().fill(Color(hex:$0)).frame(width:12,height:12) } }.padding(18) }.frame(width:1140,height:740)
-        try png(picture,"3.2-README",size:CGSize(width:1140,height:740))
+        try png(picture,"3.3-regression-README",size:CGSize(width:1140,height:740))
     }
     static func placeholder32() throws {
         // A placeholder must be identical for empty and richly populated
         // snapshots, and match the neutral geometry alone in all sizes.
-        for family in [SizeClass.small,.medium,.large] {
-            let size = CGSize(width:family == .small ? 164 : 344,height:family == .large ? 344 : 164)
+        do {
+            let size = CGSize(width:344,height:344)
             @MainActor func pixels<V:View>(_ content:V) -> Data {
                 let renderer = ImageRenderer(content:content.frame(width:size.width,height:size.height).background(Ink.bg))
                 renderer.scale = 2
                 return renderer.cgImage!.dataProvider!.data! as Data
             }
-            let shapes = pixels(WidgetPlaceholder(family:family))
-            check(shapes == pixels(Card(data:.demo,family:family,placeholder:true)) && shapes == pixels(Card(data:.unavailable,family:family,placeholder:true)),"B14 no content passes through placeholder")
+            let shapes = pixels(WidgetPlaceholder())
+            check(shapes == pixels(Card(data:.demo,placeholder:true)) && shapes == pixels(Card(data:.unavailable,placeholder:true)),"B14 no content passes through placeholder")
         }
         for folder in ["Sources","Widget","."] {
             let files = folder == "." ? ["README.md"] : try FileManager.default.contentsOfDirectory(atPath:folder).filter { $0.hasSuffix(".swift") }
@@ -569,7 +567,7 @@ extension Interaction {
                 check(!source.contains("应走") && !source.contains("实走"),"B12 terminology in "+file)
             }
         }
-        print("PASS B12 product terminology B14 neutral placeholders x3, demo/empty pixel equality")
+        print("PASS B12 product terminology B14 neutral large placeholder, demo/empty pixel equality")
     }
     static func pageFrames32() throws {
         let m = Demo32.model("set")
@@ -577,7 +575,7 @@ extension Interaction {
         window.makeKeyAndOrderFront(nil); runLoop(0.5)
         let host = window.contentView!.subviews.first as! DashboardHost
         defer { window.close() }
-        let pages: [WatchPage] = [.item(Demo31.id),.baseline(Demo31.id),.nodes(Demo31.id),.members(Demo31.id),.join(Demo31.id,viaMembers:true),.add,.apps]
+        let pages: [WatchPage] = [.item(Demo31.id),.baseline(Demo31.id),.members(Demo31.id),.add,.apps]
         var work = [Double](), cadence = [Double](), callback = [Double](), last = uptime(), n = 0
         let started = uptime()
         let sampler = DisplaySample()
@@ -602,7 +600,7 @@ extension Interaction {
         check(work.count > 400,"B10 measured at least400 display callbacks")
         func stats(_ values:[Double]) -> [String:Double] { let x = values.sorted(); return ["median_ms":x[x.count/2],"p95_ms":x[Int(ceil(Double(x.count)*0.95))-1],"max_ms":x.last!] }
         let result: [String:Any] = ["frames":work.count,"duration":uptime()-started,"frame_work":stats(work),"display_interval":stats(cadence),"callback_interval":stats(callback),"vsync_within_16_7":Double(cadence.filter{$0 <= 16.7}.count)/Double(cadence.count),"synthetic":true,"scope":"main-thread layout/display/CATransaction submission; compositor presentation not measured"]
-        try JSONSerialization.data(withJSONObject:result,options:[.prettyPrinted,.sortedKeys]).write(to:URL(fileURLWithPath:".build/acceptance/3.2-frames.json"))
+        try JSONSerialization.data(withJSONObject:result,options:[.prettyPrinted,.sortedKeys]).write(to:URL(fileURLWithPath:".build/acceptance/3.3-frames.json"))
         print("B10 FRAME",String(data:try JSONSerialization.data(withJSONObject:result,options:.sortedKeys),encoding:.utf8)!)
         check(stats(cadence)["p95_ms"]! <= 16.7,"B10 display p95 <= 16.7ms")
         check(stats(work)["p95_ms"]! <= 16.7,"B10 p95 main-thread frame work<=16.7ms")

@@ -86,3 +86,26 @@ xcrun swiftc "${opts[@]}" -D CURRENT Sources/{Summary,Connections,Probe,Watches,
 "$old/legacy" --write
 "$old/current"
 "$old/legacy"
+
+# Repeat the exact value and byte checks with the released build 12 writer.
+previous=.build/compatibility/build12
+mkdir -p "$previous"
+for unit in Sources/{Summary,Connections,Probe,Watches,Detection,Traffic,Routing,Storage}.swift Widget/Ledger.swift; do
+    git show "c0ffb82:$unit" > "$previous/${unit##*/}"
+done
+python3 - "$old/Upgrade.swift" "$previous/Upgrade.swift" <<'PYTHON'
+import sys
+from pathlib import Path
+code=Path(sys.argv[1]).read_text().replace("build10","build12").replace("build11","build14")
+code=code.replace("let original = try encoder.encode([single,group])", """var expected = [single,group]
+        #if !CURRENT
+        expected[1].previousTokens = [String(repeating:"a",count:32)]
+        #endif
+        let original = try encoder.encode(expected)""")
+Path(sys.argv[2]).write_text(code.replace("field ignored","field preserved"))
+PYTHON
+xcrun swiftc "${opts[@]}" "$previous"/*.swift -o "$previous/legacy"
+xcrun swiftc "${opts[@]}" -D CURRENT Sources/{Summary,Connections,Probe,Watches,Detection,Traffic,Routing,Storage}.swift Widget/Ledger.swift "$previous/Upgrade.swift" -o "$previous/current"
+"$previous/legacy" --write
+"$previous/current"
+"$previous/legacy"

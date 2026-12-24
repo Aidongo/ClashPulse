@@ -65,3 +65,34 @@ enum Region {
         return text.isEmpty ? node : text
     }
 }
+
+// Presentation only. Keys used for routing and persistence stay untouched.
+enum ExitName {
+    static let protocols: Set<String> = ["socks","socks4","socks5","http","https","ss","ssr","shadowsocks","vmess","vless","trojan","hysteria","hysteria2","hy2","tuic","wireguard","wg","snell","anytls","ssh"]
+    private static let addresses = try! NSRegularExpression(pattern:#"\[[\da-fA-F:.]+\](?::\d+)?|(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?|[\da-fA-F]*:[\da-fA-F:]*:[\da-fA-F:]*|:\d{1,5}\b"#)
+    static func label(_ raw: String, region: String = "") -> String {
+        if raw == direct { return "直连" }
+        let stripped = addresses.stringByReplacingMatches(in:raw,range:NSRange(raw.startIndex...,in:raw),withTemplate:" ")
+        let plain = stripped.drop { !$0.isLetter && !$0.isNumber }
+        let end = plain.lastIndex { $0.isLetter || $0.isNumber }
+        let name = end.map { plain[...$0].split(whereSeparator: \.isWhitespace).joined(separator:" ") } ?? ""
+        if !name.isEmpty && !protocols.contains(name.lowercased()) { return name }
+        let country = region.nonempty ?? Region.code(raw)
+        return country.isEmpty ? name.nonempty ?? "不确定" : Region.name(country)
+    }
+    static func labels(_ exits: [ActualExit]) -> [String:String] {
+        let unique = Dictionary(exits.map { ($0.node,$0) },uniquingKeysWith:{ a,b in a.location == nil ? b : a })
+        let names = unique.mapValues { label($0.node,region:$0.region) }
+        let counts = Dictionary(grouping:names.values,by:{ $0 })
+        return unique.mapValues { exit in
+            let name = names[exit.node]!
+            guard counts[name]!.count > 1, let last = exit.location?.ip.split(whereSeparator:{ $0 == "." || $0 == ":" }).last else { return name }
+            return name+" ·"+last
+        }
+    }
+}
+
+func clockLabel(_ date:Date) -> String {
+    let parts = Calendar.current.dateComponents([.hour,.minute],from:date)
+    return String(format:"%02d:%02d",parts.hour ?? 0,parts.minute ?? 0)
+}

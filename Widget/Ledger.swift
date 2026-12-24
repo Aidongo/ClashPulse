@@ -44,6 +44,7 @@ struct DayUsage {
     let intervals: [IntervalUsage]
     let first: Date
     let last: Date
+    var history: [IntervalUsage] = []
     var download: Double { intervals.reduce(0) { $0+$1.down } }
     var upload: Double { intervals.reduce(0) { $0+$1.up } }
     var total: Double { download+upload }
@@ -135,7 +136,7 @@ struct Ledger: Codable {
         intervals = compact
         let segments = intervals.compactMap { $0.clipped(to:today) }
         let latest = timestamp.flatMap { $0 >= today.start ? $0 : nil } ?? now
-        return DayUsage(day:today,intervals:segments,first:segments.first?.start ?? latest,last:latest)
+        return DayUsage(day:today,intervals:segments,first:segments.first?.start ?? latest,last:latest,history:intervals)
     }
 }
 

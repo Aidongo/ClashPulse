@@ -31,39 +31,15 @@ enum WidgetState: String, CaseIterable {
 
 struct Gallery: View {
     var state: WidgetState?
-    func tile(_ family: SizeClass, _ x: Double, _ y: Double, _ mode: WidgetState = .full) -> some View {
-        let style = state ?? mode
-        return Card(data:style.fixture,family:family,mono:style == .mono)
-            .frame(width:family == .small ? 164 : 344,height:family == .large ? 344 : 164)
-            .saturation(style == .mono ? 0 : 1)
-            .background(style == .mono ? .white.opacity(0.15) : Color(hex:0x0F1013))
-            .clipShape(RoundedRectangle(cornerRadius:22))
-            .offset(x:x,y:y)
-    }
-    func note(_ text: String,_ x: Double,_ y: Double) -> some View {
-        Text(text).face(13,.regular,Color(hex:0xD5D9E4)).offset(x:x,y:y)
-    }
-    var body: some View {
-        ZStack(alignment:.topLeading) {
-            Color(hex:0x2A3042)
-            RadialGradient(colors:[Color(hex:0x6B4F74),.clear],center:UnitPoint(x:0.9,y:0.9),startRadius:0,endRadius:780)
-            RadialGradient(colors:[Color(hex:0x5B6F95),.clear],center:UnitPoint(x:0.15,y:0.1),startRadius:0,endRadius:700)
-            tile(.large,90,90)
-            tile(.medium,464,90)
-            tile(.small,464,290)
-            note("大号",90,446)
-            note("中号",464,262)
-            note("小号",464,466)
-            if state == .recent { note("安装后 17 分钟，期间刷新 10 次 · 虚构数据",90,40) }
-            if state == nil {
-                tile(.small,644,290,.offline)
-                note("断线",644,466)
-                tile(.medium,90,540,.mono)
-                tile(.small,464,540,.mono)
-                note("点开其他窗口后，系统会把桌面组件变成单色",90,716)
-                note("示例使用虚构数据",90,828)
+    var body:some View {
+        let mode = state ?? .full
+        HStack(spacing:24) {
+            ForEach(0..<2,id:\.self) { index in
+                let style = index == 0 ? mode : state ?? .mono
+                Card(data:style.fixture,mono:style == .mono,preview:true)
+                    .frame(width:344,height:344).background(Color(hex:0x17181B)).clipShape(RoundedRectangle(cornerRadius:34))
             }
-        }.frame(width:900,height:state == nil ? 880 : 540)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity).background(Color(hex:0x2A3042))
     }
 }
 
@@ -135,6 +111,7 @@ struct FlagGallery: View {
         }
     }
     static func main() throws {
+        if CommandLine.arguments.contains("--three-three") { NSApplication.shared.setActivationPolicy(.prohibited); try threeThree(); return }
         if CommandLine.arguments.contains("--three-two") { NSApplication.shared.setActivationPolicy(.prohibited); try threeTwo(); return }
         if CommandLine.arguments.contains("--page-frames") { NSApplication.shared.setActivationPolicy(.prohibited); try pageFrames32(); return }
         if CommandLine.arguments.contains("--status-loop") { statusLoop(); return }
@@ -198,7 +175,7 @@ struct FlagGallery: View {
         verifyFlagDiscs()
         try png(FlagGallery(),"49-flags-16pt-18pt",size:CGSize(width:850,height:188))
         try capture("shared-exit","51-shared-exit-720x640",width:720,height:640)
-        try png(Card(data:Activity.demo,family:.large).background(Color(hex:0x0F1013))
+        try png(Card(data:Activity.demo).background(Color(hex:0x0F1013))
                     .clipShape(RoundedRectangle(cornerRadius:22)),
                 "52-widget-large-344x364",size:CGSize(width:344,height:364))
         try capture("home","53-home-760x850",width:760,height:850)
@@ -206,6 +183,7 @@ struct FlagGallery: View {
         try writeIndex()
         try threeOne()
         try threeTwo()
+        try threeThree()
         print("Rendered synthetic SwiftUI states at 2x")
     }
 }
@@ -214,7 +192,7 @@ extension Interaction {
     static func verifyLargeWidgets() {
         for height in [320,344,364] {
             for state in WidgetState.allCases {
-                let renderer = ImageRenderer(content:Card(data:state.fixture,family:.large,mono:state == .mono)
+                let renderer = ImageRenderer(content:Card(data:state.fixture,mono:state == .mono)
                     .frame(width:344,height:Double(height)))
                 renderer.scale = 2
                 let image = NSBitmapImageRep(cgImage:renderer.cgImage!)
@@ -226,9 +204,10 @@ extension Interaction {
                     }
                     return false
                 }
-                let rows = state == .empty || state == .fresh ? 3 : 4
-                for row in 0..<rows {
-                    let center = (height-131+29*row+14)*2
+                let empty = state == .empty || state == .fresh
+                let step = min(37.0,Double(height-122)/6)
+                for row in 0..<(empty ? 1 : 4) {
+                    let center = empty ? height : Int((13+step*(Double(row)+0.5))*2)
                     check(visible(center),"large widget row \(row) at \(height) \(state)")
                 }
                 let last = (0..<height*2).reversed().first(where:visible)!

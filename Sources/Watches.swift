@@ -180,9 +180,10 @@ struct WatchFile {
 }
 
 enum Destination: Equatable {
-    case dashboard, refresh, watch(String)
+    case dashboard, add, refresh, watch(String)
     var url: URL {
         switch self {
+        case .add: return URL(string:"clashpulse-local://add")!
         case .dashboard: return URL(string:"clashpulse-local://connections")!
         case .refresh: return URL(string:"clashpulse-local://refresh")!
         case .watch(let token): return URL(string:"clashpulse-local://watch/"+token)!
@@ -191,6 +192,7 @@ enum Destination: Equatable {
     init?(_ url: URL) {
         guard url.scheme == "clashpulse-local" else { return nil }
         switch url.host {
+        case "add": self = .add
         case "connections": self = .dashboard
         case "refresh": self = .refresh
         case "watch":
@@ -202,3 +204,20 @@ enum Destination: Equatable {
     }
 }
 
+
+extension Watch {
+    var iconApp: String? {
+        (members ?? [id]).compactMap { if case .app(let app) = $0 { return app }; return nil }.first
+    }
+    var baselineLocation: Location? {
+        switch expected {
+        case .ip(let ip): return reference?.first(where:{$0.ip == ip}) ?? Location(ip:ip,region:"")
+        case .node(let node): return node == direct ? nil : recorded(node) ?? reference?.first
+        case nil: return nil
+        }
+    }
+    var baselineRegion: String {
+        if case .node(let node) = expected { return Region.code(node).nonempty ?? baselineLocation?.region ?? "" }
+        return baselineLocation?.region ?? ""
+    }
+}

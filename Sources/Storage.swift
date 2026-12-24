@@ -34,6 +34,7 @@ struct LocalStore {
 }
 
 struct Preferences: Codable {
+    var widgetIP: Bool?
     var login = false
     var askedNotifications = false
     var closedHint = false

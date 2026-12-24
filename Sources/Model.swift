@@ -33,12 +33,39 @@ struct FocusExit {
     @Published var rate = Pair()
     @Published var focus: Focus?
     @Published var details = false
+    @Published var detailTab = DetailTab.active
+    #if INTERACTION
+    var previewMember:Subject?
+    #endif
+    var stream: RejectionStream?
+    private var ruleBaseline: [String:Int]?
+    private(set) var ruleRows = [Rejection]()
+    func receiveRules(_ rules:Rules?) {
+        traffic.hits(rules?.hits)
+        guard let counts = rules?.counters else { ruleRows = []; return }
+        if ruleBaseline == nil || counts.contains(where: { $0.value < (ruleBaseline?[$0.key] ?? 0) }) { ruleBaseline = counts }
+        var merged = [String:Int]()
+        for (rule,count) in counts {
+            let delta = count-(ruleBaseline?[rule] ?? 0)
+            if delta > 0 { merged[Rejection.ruleName(rule),default:0] += delta }
+        }
+        ruleRows = merged.map { rule,delta in
+            return Rejection(id:.init(app:"",target:"—",rule:rule),count:delta,latest:nil)
+        }
+    }
     @Published var page = WatchPage.apps
     var pageDirection = 0
     var editingName: (id:Subject,text:String)?
     @Published var removal: RemovedWatch?
     var removalTask: DispatchWorkItem?
     var returnTask: Task<Void,Never>?
+    struct SearchPosition {
+        let query:String
+        let cursor:Int
+        let offset:CGFloat
+    }
+    var savedSearch = [WatchPage:SearchPosition]()
+    weak var searchList:NSScrollView?
     var candidateOrder = [Subject]()
     @Published var search = "" { didSet { if search != oldValue { cursor = 0; freezeCandidates() } } }
     @Published var cursor = 0
@@ -163,6 +190,10 @@ struct FocusExit {
             self.source = { (try? Sample.fetch()).map { resolver.enrich($0,waitForApps:false) } }
         }
         live = source == nil
+        if live { stream = RejectionStream() }
+        #if PERFORMANCE && LOG_FIXTURE
+        stream = RejectionStream()
+        #endif
         if let previousLedger { try? writes.seed(previousLedger,name:"usage.plist") }
         if let records = store?.read("records.plist",as:RouteRecords.self) {
             routing.records = records; try? writes.seed(records,name:"records.plist")
@@ -175,6 +206,7 @@ struct FocusExit {
         reschedule()
     }
     func reschedule() {
+        stream?.setOpen(started && dashboard && !sleeping)
         timer?.invalidate(); timer = nil
         guard started, let policy else {
             noticeTimer?.invalidate(); noticeTimer = nil
@@ -195,11 +227,12 @@ struct FocusExit {
         let opening = !self.dashboard && dashboard
         self.dashboard = dashboard; self.panel = panel
         if closing || opening { traffic = Traffic(); rate = Pair(); resetInspection() }
-        if closing { navigate(.apps); persist(time:uptime(),immediate:true); expanded = nil; details = false }
+        if closing { ruleRows = []; ruleBaseline = nil; navigate(.apps); savedSearch = [:]; persist(time:uptime(),immediate:true); expanded = nil; details = false }
         reschedule()
     }
     func settle() { routing.settle(at:uptime()); flowMeter.reset(); traffic.resume() }
     func stop() {
+        stream?.setOpen(false); ruleRows = []; ruleBaseline = nil; savedSearch = [:]
         started = false; timer?.invalidate(); timer = nil
         noticeTimer?.invalidate(); noticeTimer = nil
         traffic = Traffic(); detection = Detection(initial:detection.initial); expanded = nil
@@ -214,13 +247,13 @@ struct FocusExit {
         DispatchQueue.global(qos:.utility).async {
             let sample = source()
             let now = uptime(), date = Date()
-            let hits = live && visible && sample != nil ? try? Buffer().decode(Rules.self,read_rules).hits : nil
+            let hits = live && visible && sample != nil ? try? Buffer().decode(Rules.self,read_rules) : nil
             let catalog = live && needsCatalog && sample != nil ? try? Buffer().decode(ProxyCatalog.self,read_proxies).names : nil
             DispatchQueue.main.async {
                 self.polling = false
                 self.pollCount += 1
                 guard self.timer != nil else { return }
-                if live && sample != nil { self.traffic.hits(hits) }
+                if live && visible && self.dashboard && sample != nil { self.receiveRules(hits) }
                 if let catalog { self.catalog = catalog; self.catalogAt = now }
                 self.accept(sample,time:now,date:date)
             }
@@ -284,8 +317,14 @@ struct FocusExit {
         let old = routing.results
         routing.update(watches:watches,flows:flows,online:traffic.online,nodes:catalog,measurements:measurements,
                        locations:locations,time:time,date:date,calendar:.current)
-        if !traffic.history.points.isEmpty {
-            traffic.history.points[traffic.history.points.count-1].wrong = Set(routing.results.filter { $0.value.status == .wrong }.map(\.key))
+        // A disconnected or reset sample adds no point. Never recolor the previous one.
+        if traffic.history.points.last?.time == time {
+            let index = traffic.history.points.count-1
+            let active = Set(routing.results.filter { $0.value.alert }.map(\.key))
+            traffic.history.points[index].wrong = active
+            for watch in watches where active.contains(watch.id) {
+                traffic.history.points[index].incidentStarts[watch.id] = routing.records.recent[watch.linkToken]?.start
+            }
         }
         system.withdraw(routing.withdrawn)
         let notices = routing.takeNotices(at:time,date:date,watches:watches)
@@ -515,7 +554,8 @@ struct FocusExit {
             save()
         }
     }
-    func toggleDetails() {
+    func toggleDetails(_ tab:DetailTab = .active) {
+        detailTab = tab
         resetInspection()
         navigate(.apps)
         focus = nil
@@ -540,8 +580,15 @@ struct FocusExit {
         }
         return candidateOrder.map { Candidate(id:$0,node:firstNode[$0]) }
     }
-    func move(_ step: Int) { cursor = max(0,min(candidateOrder.count-1,cursor+step)) }
+    func move(_ step: Int) {
+        let count = baselineOptions?.count ?? candidateOrder.count
+        cursor = max(0,min(count-1,cursor+step))
+    }
     func submit() {
+        if let options = baselineOptions,let id = page.target {
+            if options.indices.contains(cursor) { setBaseline(options[cursor].value,for:id) }
+            return
+        }
         let options = candidates
         if options.indices.contains(cursor) { chooseCandidate(options[cursor].id) }
     }

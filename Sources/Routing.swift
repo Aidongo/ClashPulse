@@ -33,7 +33,9 @@ struct RouteResult: Equatable {
     var actual: [ActualExit] = []
     var wrong: [ActualExit] = []
     var since: Double?
-    var dim: Bool { status == .idle || status == .unavailable }
+    var alert: Bool { status == .wrong || (since != nil && status != .missing) }
+    var highlighted:[ActualExit] { alert ? (wrong.isEmpty ? actual : wrong) : [] }
+    var dim: Bool { !alert && (status == .idle || status == .unavailable) }
 }
 
 struct Measurement {
@@ -192,6 +194,7 @@ struct RouteNotice {
     let name: String
     let expected: Expectation
     let result: RouteResult
+    var reference: Location? = nil
 }
 
 struct ReminderState {
@@ -233,7 +236,7 @@ struct RouteMonitor {
     mutating func restore(_ archive: Archive, to watch: Watch) {
         results[watch.id] = archive.result; states[watch.id] = archive.state
         if let (time,notice) = archive.queued {
-            queued[watch.id] = (time,RouteNotice(id:watch.id,token:watch.linkToken,name:watch.title,expected:notice.expected,result:notice.result))
+            queued[watch.id] = (time,RouteNotice(id:watch.id,token:watch.linkToken,name:watch.title,expected:notice.expected,result:notice.result,reference:notice.reference))
         }
         records.usage[watch.linkToken] = archive.usage; records.recent[watch.linkToken] = archive.recent
     }
@@ -379,6 +382,10 @@ struct RouteMonitor {
             if !actual.isEmpty { state.previousNodes = Set(actual.map(\.node)) }
             records.recent[watch.linkToken]?.lastActivity = state.lastActivity
             records.recent[watch.linkToken]?.correctSince = state.correctSince
+            // Keep incident presentation separate from judgment and notification timing.
+            if let start = state.started, result.status != .missing {
+                result.since = start
+            }
             states[watch.id] = state
             results[watch.id] = result
         }
@@ -392,7 +399,7 @@ struct RouteMonitor {
     private mutating func enqueue(_ watch: Watch, result: RouteResult, time: Double, date: Date) -> Bool {
         guard let expected = watch.expected, watch.reminders != false,
               watch.mutedUntil.map({ date >= $0 }) ?? true else { return false }
-        queued[watch.id] = (queued[watch.id]?.0 ?? time,RouteNotice(id:watch.id,token:watch.linkToken,name:watch.title,expected:expected,result:result))
+        queued[watch.id] = (queued[watch.id]?.0 ?? time,RouteNotice(id:watch.id,token:watch.linkToken,name:watch.title,expected:expected,result:result,reference:watch.baselineLocation))
         return true
     }
     mutating func takeNotices(at time: Double, date: Date, watches: [Watch]) -> [RouteNotice] {

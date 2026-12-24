@@ -34,7 +34,7 @@ struct PulseMark: View {
             path.addQuadCurve(to:CGPoint(x:742*sx,y:350*sy),control:CGPoint(x:732*sx,y:308*sy))
             path.addLine(to:CGPoint(x:784*sx,y:590*sy))
             context.stroke(path,with:.foreground,style:StrokeStyle(lineWidth:84*sx,lineCap:.round,lineJoin:.round))
-            context.fill(Path(ellipseIn:CGRect(x:692*sx,y:574*sy,width:196*sx,height:196*sy)),with:wrong ? .color(Ink.amber) : .foreground)
+            context.fill(Path(ellipseIn:CGRect(x:692*sx,y:574*sy,width:196*sx,height:196*sy)),with:wrong ? .color(Ink.alert) : .foreground)
         }.opacity(offline ? 0.35 : 1).accessibilityLabel(offline ? "无法监测" : wrong ? "走错出口" : "Clash Pulse")
     }
 }
@@ -56,23 +56,28 @@ struct PulsePanel: View {
             }.padding(.bottom,10)
             Today(day:model.day).padding(.bottom,14)
             Rectangle().fill(Ink.line).frame(height:1)
+            let names = ExitName.labels(model.routing.results.values.flatMap { $0.actual })
             ForEach(model.watches.filter { $0.expected != nil }) { watch in
                 Button {
                     model.navigate(.item(watch.id)); open()
                 } label: {
                     HStack(spacing:10) {
-                        if watch.isGroup { GroupGlyph().foregroundStyle(Ink.sub).frame(width:18,height:18) }
-                        else { Image(systemName:watch.id.host == nil ? "app" : "globe").foregroundStyle(Ink.sub) }
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(watch.isGroup ? watch.title : model.traffic.title(watch.id)).face(14,.semibold,Ink.main)
-                            if model.routing.results[watch.id]?.status == .wrong { Text("基准 "+(watch.expected?.label ?? "")).face(11) }
-                        }
+                        SubjectIcon(model:model,id:watch.id,group:watch.isGroup)
+                        Text(watch.isGroup ? watch.title : model.traffic.title(watch.id)).face(14,.semibold,Ink.main)
                         Spacer(minLength:0)
-                        if let result = model.routing.results[watch.id], let actual = result.wrong.first ?? result.actual.first {
+                        if let result = model.routing.results[watch.id], result.status == .missing {
+                            Text("已失效").face(13,.regular,Ink.alert)
+                        } else if let result = model.routing.results[watch.id], let actual = result.highlighted.first ?? result.actual.first {
                             Flag(code:actual.region,size:16)
-                            Text(Region.label(actual.node)).face(13,.medium,result.wrong.isEmpty ? Ink.main : Ink.amber)
+                            Text(names[actual.node] ?? ExitName.label(actual.node,region:actual.region)).face(13,.medium,result.alert ? Ink.alert : Ink.main).help(actual.node)
                         } else { Text("不确定").face(12) }
                     }.frame(height:52).contentShape(Rectangle())
+                        .background {
+                            if model.routing.results[watch.id]?.alert == true {
+                                RoundedRectangle(cornerRadius:8).fill(Ink.warningRow)
+                                    .padding(.horizontal,-8).padding(.vertical,4)
+                            }
+                        }
                 }
             }
             Rectangle().fill(Ink.line).frame(height:1).padding(.bottom,6)

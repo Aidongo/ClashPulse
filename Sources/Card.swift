@@ -1,222 +1,175 @@
 import SwiftUI
 
-enum SizeClass { case small, medium, large }
-
 struct Card: View {
-    let data: Activity
-    let family: SizeClass
+    let data:Activity
     var mono = false
     var preview = false
     var placeholder = false
-    private var large: Bool { family == .large }
-    private var small: Bool { family == .small }
-    private var sub: Color { mono ? .white.opacity(0.74) : Ink.sub }
-    private func stamp(_ date: Date) -> String {
-        let parts = Calendar.current.dateComponents([.hour,.minute],from:date)
-        return String(format:"%02d:%02d",parts.hour ?? 0,parts.minute ?? 0)
+    var now = Date()
+    private var compact:Bool { data.items.count > 3 }
+    private var caption:String {
+        if data.offline { return "未连接" }
+        if !preview && now.timeIntervalSince(data.date) > 3600 { return "1 小时前更新" }
+        return data.day.complete ? "今天" : clockLabel(data.day.first)+" 起"
     }
-    private var caption: String {
-        if data.offline { return stamp(data.day.last)+" 起" }
-        if !data.day.complete { return stamp(data.day.first)+" 起" }
-        return small ? "今天 "+stamp(data.day.last) : "今天"
-    }
-
-    var body: some View {
-        if placeholder {
-            WidgetPlaceholder(family:family)
-        } else { content }
-    }
-    private var content: some View {
-        GeometryReader { g in
-            let w = Double(g.size.width), h = Double(g.size.height)
-            let inset = min(18,w*0.11)
-            ZStack(alignment:.topLeading) {
-                Text(preview ? "示例 · "+caption : caption).face(12,.medium,sub)
-                    .minimumScaleFactor(0.75).frame(width:small ? w-87 : 126,height:16,alignment:.leading)
-                    .offset(x:inset,y:15)
-                amount.frame(width:small ? w-2*inset : 132,height:40,alignment:.leading).offset(x:inset,y:33)
-                if !small {
-                    HStack(spacing:6) {
-                        Text(stamp(data.day.last)).face(11.5,.medium,sub)
-                        linked(.refresh) {
-                            Image(systemName:"arrow.clockwise").font(.system(size:13,weight:.semibold))
-                                .foregroundStyle(sub).frame(width:22,height:24).contentShape(Rectangle())
-                                .accessibilityLabel("刷新组件")
-                        }
-                    }.frame(width:110,alignment:.trailing).offset(x:w-124,y:11)
-                }
-                if (large || small) && !data.offline {
-                    badges.frame(width:large ? 150 : 68,alignment:.trailing)
-                        .offset(x:w-(large ? 168 : 84),y:large ? 44 : 14)
-                }
-                // Anchor the four rows to the bottom. Only the plot grows with the widget.
-                let baseline = h-170
-                let plotHeight = large ? max(0,baseline-96) : h*0.33
-                if plotHeight > 0 {
-                    DayChart(data:data,mono:mono,large:large)
-                        .frame(width:(family == .medium ? w*0.36 : w-2*inset)+12,height:plotHeight+36)
-                        .offset(x:inset-6,y:(large ? 96 : h*0.56)-6)
-                }
-                if large { Rectangle().fill(Ink.line).frame(height:1).offset(y:baseline+32) }
-                if !small {
-                    let x = large ? 18.0 : w*0.482
-                    list.frame(width:w-x-18,alignment:.topLeading)
-                        .offset(x:x,y:large ? baseline+39 : h*0.27)
-                }
-            }.frame(width:w,height:h,alignment:.topLeading)
-        }.accessibilityHint("打开 Clash Pulse 看板")
-    }
-    @ViewBuilder var amount: some View {
-        if data.offline { Text("未连接").face(25,.semibold,Ink.main) }
-        else {
-            let pair = units(data.day.total)
-            HStack(alignment:.firstTextBaseline,spacing:4) {
-                Text(pair.0).kerning(-0.8).face(32,.semibold,Ink.main)
-                Text(pair.1).face(13,.medium,sub)
-            }.minimumScaleFactor(0.72).accessibilityElement(children:.combine)
+    var body:some View {
+        if placeholder { WidgetPlaceholder() }
+        else if data.items.isEmpty {
+            linked(.add) {
+                Text("添加关注").face(16,.semibold,Ink.main).frame(maxWidth:.infinity,maxHeight:.infinity).contentShape(Rectangle())
+            }
+        } else {
+            GeometryReader { geo in
+                let rowHeight = min(74,(geo.size.height-122)/3)/(compact ? 2 : 1)
+                VStack(spacing:0) {
+                    ForEach(data.items.prefix(6)) { item in
+                        linked(.watch(item.id)) { row(item,height:rowHeight) }
+                    }
+                    Spacer(minLength:0)
+                    Rectangle().fill(.white.opacity(0.14)).frame(height:0.5).padding(.horizontal,18)
+                    HStack(alignment:.firstTextBaseline,spacing:3) {
+                        Text(caption).face()
+                        Spacer()
+                        let pair = units(data.day.total)
+                        Text(pair.0).face(16,.semibold,Ink.main)
+                        Text(pair.1).face(13,.medium,Ink.sub)
+                    }.padding(.horizontal,18).frame(height:37)
+                    RollingChart(day:data.day,mono:mono,offline:data.offline)
+                        .frame(height:50).padding(.horizontal,18).padding(.bottom,18)
+                }.padding(.top,compact ? 13 : 5).frame(width:geo.size.width,height:geo.size.height,alignment:.top)
+            }
         }
     }
-    @ViewBuilder func linked<V: View>(_ destination: Destination,@ViewBuilder label: () -> V) -> some View {
+    @ViewBuilder func linked<V:View>(_ destination:Destination,@ViewBuilder label:()->V) -> some View {
         #if WIDGET
         Link(destination:destination.url,label:label).buttonStyle(.plain)
         #else
         label()
         #endif
     }
-    @ViewBuilder func badge(_ code: String) -> some View {
-        if mono && code != direct && !code.isEmpty {
-            Text(code).face(11,.semibold,.white).frame(width:24,height:18)
-                .background(.white.opacity(0.18),in:RoundedRectangle(cornerRadius:5))
-        } else { Flag(code:code) }
-    }
-    var badges: some View {
-        let proxies = data.regions.filter { $0.code != direct }.prefix(large ? 2 : 1)
-        return HStack(spacing:6) {
-            ForEach(Array(proxies),id:\.code) { region in badge(region.code) }
-            if data.regions.contains(where:{ $0.code == direct }) { badge(direct) }
+    private func subtitle(_ item:Activity.Item) -> String {
+        if item.missing { return "已失效" }
+        let code = item.codes.first ?? ""
+        if code == direct { return "直连" }
+        let country = Region.name(code)
+        if data.showIP,let ip = item.ip {
+            return compact || country.isEmpty ? ip : country+"  "+ip
         }
+        return country.nonempty ?? "不确定"
     }
-    @ViewBuilder var list: some View {
-        VStack(alignment:.leading,spacing:0) {
-            if data.items.isEmpty {
-                let top = Array(data.regions.filter { $0.code != direct }.prefix(2))+data.regions.filter { $0.code == direct }
-                ForEach(top,id:\.code) { region in
-                    HStack(spacing:9) {
-                        badge(region.code)
-                        Text(region.code == direct ? "直连" : Region.name(region.code).nonempty ?? "其他地区")
-                            .face(13,.semibold,Ink.main)
-                        Spacer(minLength:2)
-                        Text("\(region.count) 条").face(12,.regular,sub)
-                    }.frame(height:large ? 29 : 34)
-                }
-                if top.isEmpty { Text("暂无活动连接").face(12,.regular,sub).padding(.top,8) }
-            } else {
-                ForEach(data.items.prefix(large ? 4 : 3)) { item in
-                    linked(.watch(item.id)) {
-                        HStack(spacing:7) {
-                            if item.group { GroupGlyph().foregroundStyle(sub).frame(width:18,height:18) }
-                            else if item.application {
-                                AppIcon(name:item.name,path:Icons.load(item.icon) == nil ? nil : item.icon,size:18,monochrome:mono)
-                            } else { Flag(code:"",size:18) }
-                            Text(item.name).face(13,.semibold,Ink.main).minimumScaleFactor(0.78)
-                            Spacer(minLength:0)
-                            outcome(item).layoutPriority(1)
-                        }.frame(height:large ? 29 : 34).contentShape(Rectangle()).privacySensitive()
-                            .opacity(data.offline || item.inactive ? 0.48 : 1)
-                    }
+    @ViewBuilder private func badge(_ code:String,size:CGFloat) -> some View {
+        if mono && Region.valid.contains(code) {
+            Text(code).face(max(11,size*0.47),.bold,.white).frame(width:size,height:size)
+        } else { Flag(code:code,size:size) }
+    }
+    private func row(_ item:Activity.Item,height:CGFloat) -> some View {
+        let dim = item.inactive && !item.wrong && !item.missing
+        let size:CGFloat = compact ? 24 : 44
+        let name = Text(item.name).face(compact ? 14 : 16,mono && item.wrong ? .heavy : .semibold,Ink.main)
+        let sub = Text(subtitle(item)).face(13,mono && item.wrong ? .bold : .regular,
+            mono ? .white : item.wrong || item.missing ? Ink.alert : Ink.sub)
+            .truncationMode(.middle).minimumScaleFactor(11.0/13).opacity(dim ? 0.48 : 1)
+        let box = RoundedRectangle(cornerRadius:compact ? 9 : 16)
+        return HStack(spacing:compact ? 10 : 14) {
+            if item.application { AppIcon(name:item.app ?? item.name,path:item.icon,size:size,monochrome:mono) }
+            else if item.group { GroupGlyph().foregroundStyle(Ink.sub).frame(width:size,height:size) }
+            else { Flag(code:"",size:size) }
+            if compact {
+                name.layoutPriority(1)
+                Spacer(minLength:0)
+                if subtitle(item).contains(":") {
+                    sub.frame(minWidth:80,alignment:.trailing)
+                } else {
+                    sub.fixedSize(horizontal:true,vertical:false)
                 }
             }
-        }
-    }
-    @ViewBuilder func outcome(_ item: Activity.Item) -> some View {
-        let codes = item.codes.filter { !$0.isEmpty }
-        if codes.isEmpty {
-            Text("不确定").face(12,.regular,sub)
-        } else {
-            HStack(spacing:5) {
-                if let previous = item.previous {
-                    if large && !previous.isEmpty { badge(previous) }
-                    Image(systemName:"arrow.right").face(12,.semibold,mono ? .white : Color(hex:0xE3B557))
-                }
-                HStack(spacing:mono ? 2 : -4) {
-                    ForEach(Array(codes.prefix(large ? 3 : 2).enumerated()),id:\.offset) { _,code in badge(code) }
-                    if codes.count < item.codes.count { Image(systemName:"questionmark.circle").face(12) }
-                }
+            else {
+                VStack(alignment:.leading,spacing:3) { name; sub }.frame(maxWidth:.infinity,alignment:.leading)
             }
-        }
+            HStack(spacing:compact ? 4 : 9) {
+                if item.wrong,let previous = item.previous {
+                    badge(previous,size:compact ? 15 : 20).opacity(0.4)
+                    Image(systemName:"chevron.right").face(11,.bold,mono ? .white : Ink.alert)
+                }
+                badge(item.codes.first ?? "",size:compact ? 20 : 34)
+            }.fixedSize().opacity(dim ? 0.48 : 1)
+        }.padding(.horizontal,10).frame(height:height-(compact ? 2 : 6))
+            .background(box.fill(item.wrong && !mono ? Ink.warningRow : .clear))
+            .overlay(box.strokeBorder(item.wrong && mono ? .white : .clear,lineWidth:2))
+            .padding(.horizontal,8).frame(height:height).contentShape(Rectangle())
+            .opacity(data.offline ? 0.45 : 1)
+            .accessibilityElement(children:.combine).accessibilityHint(item.wrong ? "走错出口" : "查看关注")
     }
 }
 
-struct WidgetPlaceholder: View {
-    let family: SizeClass
-    var body: some View {
-        VStack(alignment:.leading,spacing:family == .medium ? 7 : 14) {
-            Text("Clash Pulse").face(12,.medium,Ink.sub)
-            RoundedRectangle(cornerRadius:4).fill(Ink.line).frame(width:100,height:26)
-            Spacer(minLength:8)
-            Rectangle().fill(Ink.line).frame(height:1)
-            if family != .small {
-                ForEach(0..<(family == .medium ? 2 : 3),id:\.self) { _ in
-                    HStack(spacing:10) {
-                        Circle().fill(Ink.line).frame(width:18,height:18)
-                        RoundedRectangle(cornerRadius:3).fill(Ink.line).frame(width:88,height:10)
-                        Spacer(minLength:0)
+struct WidgetPlaceholder:View {
+    var body:some View {
+        VStack(spacing:0) {
+            ForEach(0..<3,id:\.self) { _ in
+                HStack(spacing:14) {
+                    RoundedRectangle(cornerRadius:10).frame(width:44,height:44)
+                    VStack(alignment:.leading,spacing:8) {
+                        Capsule().frame(width:86,height:12)
+                        Capsule().frame(width:124,height:9)
                     }
-                }
+                    Spacer()
+                    Circle().frame(width:34,height:34)
+                }.frame(height:74)
             }
-        }.padding(family == .medium ? 12 : 18).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            .clipped().accessibilityElement(children:.ignore).accessibilityLabel("Clash Pulse，正在加载")
+            Spacer(minLength:0)
+            RoundedRectangle(cornerRadius:10).frame(height:68)
+        }.padding(.horizontal,18).padding(.top,5).padding(.bottom,18)
+            .foregroundStyle(.white.opacity(0.12)).accessibilityHidden(true)
     }
 }
 
-struct DayChart: View {
-    let data: Activity
-    let mono, large: Bool
-    var body: some View {
-        let day = data.day
-        let color: Color = data.offline ? Ink.bar : mono ? .white : Ink.purple
-        Canvas { ctx,size in
-            ctx.translateBy(x:6,y:6)
-            let w = Double(size.width)-12, h = Double(size.height)-36
-            if large {
-                for hour in stride(from:0,through:24,by:6) {
-                    let x = w*Double(hour)/24
-                    ctx.fill(Path(CGRect(x:x,y:0,width:1,height:h)),with:.color(.white.opacity(0.06)))
-                    let t = Text("\(hour)").font(.system(size:11)).monospacedDigit().foregroundColor(mono ? .white.opacity(0.7) : Ink.axis)
-                    ctx.draw(t,at:CGPoint(x:x,y:h+14),anchor:hour == 0 ? .leading : hour == 24 ? .trailing : .center)
+struct RollingChart:View {
+    let day:DayUsage
+    let mono,offline:Bool
+    static func contiguousRuns(_ points:[DayUsage.Slice]) -> [Range<Int>] {
+        var runs = [Range<Int>]()
+        var first = 0
+        for i in points.indices where i+1 == points.count || points[i].end != points[i+1].start {
+            runs.append(first..<(i+1))
+            first = i+1
+        }
+        return runs
+    }
+    var body:some View {
+        let points = day.rolling
+        let runs = Self.contiguousRuns(points)
+        return Canvas { ctx,size in
+            let high = max(1,points.map(\.rate).max() ?? 0)
+            func x(_ date:Date) -> Double { (size.width-3)*(1+date.timeIntervalSince(day.last)/86400) }
+            var previous:CGPoint?
+            for run in runs {
+                let short = points[run.upperBound-1].end.timeIntervalSince(points[run.lowerBound].start) < 3600
+                let center = short && runs.count == 1
+                for index in run {
+                    let point = points[index]
+                    let recent = point.start >= day.day.start && !offline
+                    let ink:Color = recent ? (mono ? .white : Ink.purple) : Color(hex:0x55585F)
+                    let next = CGPoint(x:x(point.end),y:center ? size.height/2 : size.height-5-(size.height-9)*point.rate/high)
+                    let start = index == run.lowerBound ? CGPoint(x:x(point.start),y:next.y) : previous!
+                    var path = Path()
+                    path.move(to:start)
+                    let middle = (start.x+next.x)/2
+                    // Both controls lie between the samples, so peaks cannot overshoot.
+                    path.addCurve(to:next,control1:CGPoint(x:middle,y:start.y),control2:CGPoint(x:middle,y:next.y))
+                    if recent && !short {
+                        var fill = path
+                        fill.addLine(to:CGPoint(x:next.x,y:size.height))
+                        fill.addLine(to:CGPoint(x:start.x,y:size.height))
+                        fill.closeSubpath()
+                        ctx.fill(fill,with:.linearGradient(Gradient(colors:[ink.opacity(0.46),ink.opacity(0.02)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
+                    }
+                    ctx.stroke(path,with:.color(ink),style:StrokeStyle(lineWidth:2,lineCap:.round))
+                    previous = next
                 }
             }
-            ctx.fill(Path(CGRect(x:0,y:h,width:w,height:1)),with:.color(.white.opacity(0.11)))
-            let buckets = day.chartBuckets
-            let maxRate = buckets.map(\.rate).max() ?? 0
-            var line = Path(), end = CGPoint(x:w*day.x(day.last),y:h)
-            if buckets.count == 1 {
-                // At this scale 15 minutes can be narrower than the dot. Give
-                // the marker a short horizontal tail, without filling a spike.
-                end.y = maxRate > 0 ? h*0.45 : h
-                line.move(to:CGPoint(x:max(0,min(w*day.x(day.first),end.x-12)),y:end.y))
-                line.addLine(to:end)
-            } else {
-                for (i,bucket) in buckets.enumerated() {
-                    let y = h*(1-0.98*bucket.rate/max(1,maxRate))
-                    let x = w*day.x(i == buckets.count-1 ? day.last : bucket.end)
-                    if i == 0 { line.move(to:CGPoint(x:w*day.x(day.first),y:y)) }
-                    end = CGPoint(x:x,y:y)
-                    line.addLine(to:end)
-                }
+            if let last = previous {
+                ctx.fill(Path(ellipseIn:CGRect(x:last.x-2.5,y:last.y-2.5,width:5,height:5)),with:.color(.white))
             }
-            if !data.offline && buckets.count > 1 {
-                var area = line
-                area.addLine(to:CGPoint(x:end.x,y:h))
-                area.addLine(to:CGPoint(x:w*day.x(day.first),y:h))
-                area.closeSubpath()
-                ctx.fill(area,with:.linearGradient(Gradient(colors:[color.opacity(0.4),color.opacity(0.02)]),
-                    startPoint:.zero,endPoint:CGPoint(x:0,y:h)))
-            }
-            ctx.stroke(line,with:.color(color),style:StrokeStyle(lineWidth:2,lineCap:.round,lineJoin:.round))
-            if !data.offline {
-                ctx.fill(Path(ellipseIn:CGRect(x:end.x-4,y:end.y-4,width:8,height:8)),with:.color(.white))
-            }
-        }.accessibilityLabel("当天流量，0 至 24 点")
+        }
     }
 }

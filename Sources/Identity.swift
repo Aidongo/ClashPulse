@@ -52,7 +52,7 @@ struct InstalledApp {
         path.hasSuffix(".app") && !path.contains(".app/") && !(accessory && path.contains("/."))
     }
 
-    static func inventory() -> [Self] {
+    static func paths() -> [String] {
         let files = FileManager.default
         var paths = Set<String>()
         func visit(_ directory: URL, depth: Int) {
@@ -77,7 +77,10 @@ struct InstalledApp {
             }
         }
         #endif
-        return paths.sorted().compactMap { path -> Self? in
+        return paths.sorted()
+    }
+    static func inventory() -> [Self] {
+        paths().compactMap { path -> Self? in
             guard declaresIcon(path) else { return nil }
             let sign = Signature.read(path)
             guard sign.team != nil else { return nil }
@@ -159,4 +162,19 @@ final class IdentityResolver {
         }
         return enriched
     }
+}
+
+enum AppNames {
+    static let index:[String:String] = {
+        var result = [String:String]()
+        for path in InstalledApp.paths() {
+            let url = URL(fileURLWithPath:path)
+            let raw = url.deletingPathExtension().lastPathComponent
+            let local = FileManager.default.displayName(atPath:path)
+            for key in [raw,local,Bundle(url:url)?.bundleIdentifier ?? ""] where !key.isEmpty {
+                result[key.lowercased()] = path
+            }
+        }
+        return result
+    }()
 }

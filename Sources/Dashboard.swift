@@ -62,8 +62,8 @@ struct Dashboard: View {
         let t = model.traffic
         let point = model.selectedPoint
         let focus = model.focus
-        let expected: String? = { if case .node(let n) = model.detailWatch?.expected { return n }; return nil }()
-        let groups = t.groups(including:expected ?? model.inactiveRoute?.node,frozen:model.frozen,slots:l.slots)
+        let groups = model.headerGroups(l)
+        let names = ExitName.labels(groups.filter { !$0.other }.map { model.displayExit($0.names[0]) })
         let gap = l.gap(groups.count)
         let rowWidth = l.rowWidth(groups.count)
         let titleWidth = l.span-rowWidth-20
@@ -71,10 +71,7 @@ struct Dashboard: View {
             Chart(layout:l,traffic:t,focus:focus ?? model.preview,selectedTime:model.timeCursor)
                 .onTapGesture { model.navigate(.apps); model.resetInspection() }
             if t.online {
-                HStack(spacing:7) {
-                    Circle().fill(.white).frame(width:7,height:7)
-                    Text(model.timeLabel).face(12)
-                }.frame(height:16).offset(x:33,y:56)
+                if model.timeCursor != nil { Text(model.timeLabel).face(12).offset(x:32,y:32) }
                 let count = model.testing.count
                 Button { model.testDelays() } label: {
                     HStack(spacing:6) {
@@ -85,22 +82,30 @@ struct Dashboard: View {
                     .disabled(count > 0 || t.activeNodes.isEmpty)
                     .frame(width:110,alignment:.trailing).offset(x:l.width-171,y:12)
             }
-            headline(t,speed:point?.value(focus) ?? Pair(),compact:titleWidth < 300)
-                .frame(width:titleWidth,height:60,alignment:.leading)
-                .offset(x:32,y:72)
-            if focus == nil {
-                Today(day:model.day,compact:l.width < 900).offset(x:32,y:140)
-            }
+            let speed = point?.value(focus) ?? Pair()
+            let compact = l.compact || titleWidth < 310
+            VStack(alignment:.leading,spacing:6) {
+                headline(t,speed:speed,compact:compact)
+                    .frame(height:58,alignment:.leading)
+                HStack(spacing:12) {
+                    if focus == nil { Today(day:model.day,compact:compact) }
+                    if compact && t.online { upload(speed,compact:true) }
+                }
+            }.frame(width:titleWidth,alignment:.leading).offset(x:32,y:52)
             HStack(alignment:.top,spacing:gap) {
-                ForEach(groups) { group in node(group,point:point,countWidth:l.countWidth(groups.count)) }
-            }.frame(width:rowWidth,alignment:.trailing).offset(x:l.width-32-rowWidth,y:66)
+                ForEach(groups) { group in node(group,point:point,countWidth:l.blocked,names:names) }
+            }.frame(width:rowWidth,alignment:.trailing).offset(x:l.width-32-rowWidth,y:58)
         }.frame(width:l.width,height:l.split)
     }
 
+    private func upload(_ speed:Pair,compact:Bool) -> some View {
+        let up = speed.up == 0 ? "0 B/s" : volume(speed.up,speed:true)
+        return Text("↑ "+up).face(compact ? 12 : 15).minimumScaleFactor(compact ? 0.92 : 0.75).accessibilityLabel("上传 "+up)
+    }
     @ViewBuilder func headline(_ t: Traffic,speed: Pair,compact: Bool) -> some View {
         if !t.online {
             HStack(spacing:compact ? 8 : 20) {
-                Text("未连接").face(38,.semibold,Ink.main)
+                Text("未连接").face(compact ? 24 : 38,.semibold,Ink.main)
                 Button("打开 Clash Verge") {
                     if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"io.github.clash-verge-rev.clash-verge-rev") {
                         NSWorkspace.shared.openApplication(at:url,configuration:.init())
@@ -110,94 +115,72 @@ struct Dashboard: View {
             }
         } else {
             HStack(spacing:compact ? 8 : 13) {
-                if model.detailWatch?.isGroup == true { GroupGlyph().foregroundStyle(Ink.sub).frame(width:26,height:26) }
-                if let app = model.focus?.app {
-                    AppIcon(name:t.displayName(app),path:t.icons[app],size:32)
-                }
-                HStack(alignment:.firstTextBaseline,spacing:compact ? 10 : 26) {
-                    Speed(down:speed.down).fixedSize().layoutPriority(1)
-                    if let key = model.focus {
-                        let text = ruleText(key,rows:t.rows.filter { key.matches($0.connection) })
-                        Text(text).face(15).truncationMode(.tail).help(text)
-                    } else {
-                        Label(volume(speed.up,speed:true),systemImage:"arrow.up").face(15)
-                            .minimumScaleFactor(0.8)
-                            .accessibilityLabel("上传 "+volume(speed.up,speed:true))
-                    }
+                if let watch = model.detailWatch { SubjectIcon(model:model,id:watch.id,group:watch.isGroup,size:34) }
+                else if let app = model.focus?.app { AppIcon(name:app,path:t.icons[app],size:34) }
+                HStack(alignment:.firstTextBaseline,spacing:22) {
+                    Speed(down:speed.down,size:compact ? 38 : 48).fixedSize().layoutPriority(1)
+                    if !compact { upload(speed,compact:false) }
                 }
             }.animation(Motion.transition(reduced:reduce || model.timeCursor != nil),value:speed.down)
                 .onTapGesture { model.navigate(.apps); model.resetInspection() }
         }
     }
 
-    private func ruleText(_ key: Focus,rows: [Line]) -> String {
-        var seen = Set<String>()
-        var names = rows.sorted(by:{ $0.speed.down > $1.speed.down })
-            .map(\.connection.matched).filter { seen.insert($0).inserted }
-        if names.isEmpty, case .item(.host(let host)) = key,
-           let rule = model.evidence.hosts[host]?.route?.rule { names = [rule] }
-        return "规则 "+(names.isEmpty ? "—" : names.joined(separator:"、"))
-    }
-
-    func node(_ group: NodeGroup,point: Point?,countWidth: Double) -> some View {
+    func node(_ group:NodeGroup,point:Point?,countWidth:Double,names:[String:String]) -> some View {
         let name = group.names[0], blocked = name == "REJECT"
-        let online = model.traffic.online
         let focus = model.focus
         let data = point?.share(group,focus:focus) ?? Share()
-        let active = focus == nil || data.count > 0 || model.inactiveRoute?.node == name || focus == group.focus
-        let dim = !online || !active || (model.preview != nil && model.preview != group.focus)
-        let title = blocked ? "拦截" : group.name
-        let rejected = (point != nil ? point?.rejected : model.traffic.rejected).map { "\($0) 次" } ?? ""
-        let speed = volume(data.down,speed:true)
+        let result = model.detailWatch.flatMap { model.routing.results[$0.id] }
+        let wrong = result?.highlighted.first { group.names.contains($0.node) }
+        let active = focus == nil || data.count > 0 || focus == group.focus || wrong != nil
+        let dim = !model.traffic.online || !active || (model.preview != nil && model.preview != group.focus)
+        let title = blocked ? "拦截" : group.other ? group.name : names[name] ?? group.name
+        let rejected = (point?.rejected ?? model.traffic.rejected).map(String.init) ?? "—"
+        let speed = data.down == 0 ? "0 B/s" : volume(data.down,speed:true)
         let latency = model.timeCursor == nil ? model.delayText(group) : ""
-        let wrong = model.detailWatch.flatMap { model.routing.results[$0.id] }?.wrong.first { group.names.contains($0.node) }
-        let help = group.names.map { node in
-            let value = focus == nil ? (model.timeCursor == nil ? model.delayText(node) : "") : model.exit(host:nil,node:node).help
-            return node+" "+value
-        }.joined(separator:"\n")
-        return Button { if !blocked { model.select(group.focus) } } label: {
+        let location = wrong?.location ?? result?.actual.first(where:{$0.node == name})?.location ?? model.displayExit(name).location
+        let address = group.other ? wrong?.location?.ip ?? "" : name == direct ? "" : location?.ip ?? "不确定"
+        let code = group.other ? wrong?.region ?? "" : location?.region ?? model.evidence.region(name)
+        let help = blocked ? "明细从打开看板开始记录" : group.names.map { $0+" "+model.exit(host:nil,node:$0).help }.joined(separator:"\n")+" "+address
+        return Button {
+            if blocked { model.toggleDetails(.blocked) } else { model.select(group.focus) }
+        } label: {
             VStack(alignment:.leading,spacing:0) {
-                HStack(spacing:8) {
-                    Flag(code:group.other ? "" : model.evidence.region(name),size:16)
-                    Text(title).face(13.5,.semibold,Ink.main).help(title)
-                    if let watch = model.detailWatch {
-                        if wrong != nil { Text("走错").face(10,.medium,Ink.amber).measureColumn("node:"+name+":wrong") }
-                        else if case .node(let expected) = watch.expected, group.names.contains(expected) { Text("基准").face(10).measureColumn("node:"+name+":expected") }
+                HStack(spacing:7) {
+                    if blocked {
+                        Image(systemName:"nosign").face(14,.semibold)
+                        if countWidth > 40 {
+                            Text(title).face(14,.semibold,Ink.main)
+                            Image(systemName:"chevron.right").face(10)
+                        }
+                    } else {
+                        Flag(code:code,size:17).measureColumn("node:"+name+":region:"+code)
+                        Text(title).face(14,.semibold,wrong == nil ? Ink.main : Ink.alert).minimumScaleFactor(11.0/14)
+                            .measureColumn("node:"+name+":name")
+                        Spacer(minLength:0)
+                        Text(speed).face(13,.regular,Ink.main).fixedSize().measureColumn("node:"+name+":speed")
                     }
                 }.frame(height:20)
-                if online && active {
-                    HStack(spacing:4) {
-                        if blocked {
-                            Text(rejected).face(13,.regular,Ink.main)
-                        } else if let focus {
-                            let rows = model.traffic.rows.filter { focus.matches($0.connection) && group.focus.matches($0.connection) }
-                            let result = group.other && wrong != nil
-                                ? FocusExit([wrong!.location.map(Exit.measured) ?? (wrong!.node == direct ? .local : .unknown("出口尚未实测"))],grouped:true)
-                                : model.focusExit(rows,grouped:group.other)
-                            if !result.region.isEmpty { Flag(code:result.region,size:16).measureColumn("node:"+name+":region:"+result.region) }
-                            Text(result.label).face(13,.regular,Ink.main)
-                                .minimumScaleFactor(group.other ? 0.62 : 0.85).help(result.help).measureColumn("node:"+name+":address:"+result.label)
-                            Spacer(minLength:0)
-                            Text("\(data.count) 条").face(13,.regular,Ink.weak).fixedSize().measureColumn("node:"+name+":count")
-                        } else {
-                            Text(speed).face(13,.regular,Ink.main).minimumScaleFactor(0.85)
-                            Spacer(minLength:0)
-                            Text(latency).face(13,.regular,Ink.weak).minimumScaleFactor(0.8)
-                        }
-                    }.frame(height:18).padding(.top,6)
+                HStack(spacing:3) {
+                    Text(blocked ? rejected : address).face().truncationMode(.middle).minimumScaleFactor(11.0/13)
+                        .measureColumn("node:"+name+":address:"+(blocked ? rejected : address))
                     if !blocked {
-                        Portion(fraction:data.fraction(of:point?.value(focus).down ?? 0),
-                                color:wrong != nil ? Ink.amber : name == direct ? Ink.bar : Ink.purple)
-                            .frame(height:3).padding(.top,8).measureColumn("node:"+name+":bar")
+                        Spacer(minLength:0)
+                        Text(latency).face(12,.regular,Ink.weak).minimumScaleFactor(11.0/12)
                     }
+                }.frame(height:18).padding(.top,4)
+                if !blocked {
+                    Portion(fraction:data.fraction(of:point?.value(focus).down ?? 0),
+                            color:wrong != nil ? Ink.alert : name == direct ? Ink.bar : Ink.purple)
+                        .frame(height:3).padding(.top,8).measureColumn("node:"+name+":bar")
                 }
-            }.frame(width:blocked ? countWidth : 126,height:55,alignment:.topLeading).contentShape(Rectangle()).measureColumn("node:"+name+":column")
+            }.frame(width:blocked ? countWidth : 164,height:55,alignment:.topLeading)
+                .opacity(dim ? 0.3 : 1)
+                .animation(Motion.transition(reduced:reduce),value:dim)
+                .contentShape(Rectangle()).measureColumn("node:"+name+":column")
         }.help(help).accessibilityLabel(title)
-            .accessibilityValue(blocked ? rejected : speed+" "+latency)
-            .allowsHitTesting(online && !blocked)
-            .opacity(dim ? 0.3 : 1)
-            .animation(Motion.transition(reduced:reduce),value:dim)
-
+            .accessibilityValue(blocked ? rejected : address+" "+speed+" "+latency)
+            .disabled(!blocked && !model.traffic.online)
     }
 }
 
@@ -227,8 +210,8 @@ struct Lower: View {
                     }.help(model.page == .add ? "关闭添加" : "添加关注").accessibilityLabel(model.page == .add ? "关闭添加" : "添加关注").measureColumn("action:add")
                 }.face(12,.regular,Ink.weak).padding(.horizontal,12).frame(height:20).padding(.bottom,8)
                 if model.watches.isEmpty && model.removal == nil {
-                    Button("添加域名或应用") { model.showAdd() }.face(14)
-                        .padding(.leading,12).frame(maxWidth:.infinity,alignment:.leading).frame(height:34)
+                    Button("添加关注") { model.showAdd() }.face(14)
+                        .padding(.leading,12).frame(maxWidth:.infinity,alignment:.leading).frame(height:36)
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -237,7 +220,7 @@ struct Lower: View {
                                     if let removed = model.removal, removed.index == index { undoRow(removed) }
                                     watchRow(watch).measureColumn("watch:"+watch.linkToken).id(watch.id)
                                         .transition(reduce ? .opacity : .asymmetric(
-                                            insertion:.modifier(active:WatchReveal(height:0),identity:WatchReveal(height:34)).combined(with:.opacity),
+                                            insertion:.modifier(active:WatchReveal(height:0),identity:WatchReveal(height:36)).combined(with:.opacity),
                                             removal:.opacity))
                                 }
                                 if let removed = model.removal, removed.index >= model.watches.count { undoRow(removed) }
@@ -260,10 +243,10 @@ struct Lower: View {
     }
     private func undoRow(_ removed: RemovedWatch) -> some View {
         HStack(spacing:8) {
-            Text("已取消关注 "+removed.watch.title).face(12).truncationMode(.tail)
+            Text("已移除 "+removed.watch.title).face(12).truncationMode(.tail)
             Spacer(minLength:0)
             Button("撤销") { model.undoRemoval() }.face(12,.medium,Ink.purple)
-        }.padding(.horizontal,12).frame(height:34).accessibilityElement(children:.contain)
+        }.padding(.horizontal,12).frame(height:36).accessibilityElement(children:.contain)
     }
     func watchRow(_ watch: Watch) -> some View {
         let id = watch.id
@@ -271,9 +254,7 @@ struct Lower: View {
         let results = model.exits(id).map(\.1)
         return Button { model.select(.item(id),acknowledge:true) } label: {
             HStack(spacing:10) {
-                if watch.isGroup { GroupGlyph().foregroundStyle(Ink.sub).frame(width:18,height:18).measureColumn("groupGlyph").frame(width:22,height:22) }
-                else if id.host != nil { Flag(code:"").frame(width:22).help(title) }
-                else { AppIcon(name:title,path:model.traffic.icons[id.name]) }
+                SubjectIcon(model:model,id:id,group:watch.isGroup).frame(width:22)
                 Text(title).face(14,.semibold,Ink.main).frame(minWidth:60,maxWidth:.infinity,alignment:.leading)
                     .measureColumn(watch.linkToken+":name").help(title)
                 if watch.expected != nil, let result = model.routing.results[id] {
@@ -283,7 +264,7 @@ struct Lower: View {
                     ExitLabel(results:results,previous:watch.change,columnKey:watch.linkToken).layoutPriority(1)
                         .opacity(model.nodes(id).isEmpty && !results.contains(.pending) ? 0.48 : 1)
                 }
-            }.padding(.horizontal,12).frame(height:34).contentShape(Rectangle())
+            }.padding(.horizontal,12).frame(height:36).contentShape(Rectangle())
         }.modifier(Highlight(model:model,key:.item(id),watchRow:true)).contextMenu {
             Button("重新检测") { model.recheck(id) }
             Button("取消关注") { model.remove(id) }
@@ -297,8 +278,9 @@ struct Highlight: ViewModifier {
     var watchRow = false
     func body(content: Content) -> some View {
         let keepVisible = watchRow && model.page.target != nil
-        return content.background(model.focus == key ? .white.opacity(0.06) : .clear,in:RoundedRectangle(cornerRadius:7))
-            .opacity(model.traffic.online && (keepVisible || model.focus == nil || model.focus == key) ? 1 : 0.3)
+        let wrong = watchRow && model.watches.contains { key == .item($0.id) && model.routing.results[$0.id]?.alert == true }
+        return content.background(wrong ? Ink.warningRow : model.focus == key ? .white.opacity(0.06) : .clear,in:RoundedRectangle(cornerRadius:7))
+            .opacity(model.traffic.online && (wrong || keepVisible || model.focus == nil || model.focus == key) ? 1 : 0.3)
     }
 }
 
@@ -307,7 +289,6 @@ struct ExitLabel: View {
     var previous: Location?
     var aligned = true
     var columnKey = ""
-    private let amber = Color(hex:0xE3B557)
     var body: some View {
         let known = results.filter { $0.location != nil || $0 == .local }
         let current = known.first?.location
@@ -326,12 +307,12 @@ struct ExitLabel: View {
                 if !previous.region.isEmpty, let next = known.first == .local ? direct : current?.region,
                    !next.isEmpty, previous.region != next {
                     Flag(code:previous.region,size:16)
-                    Image(systemName:"arrow.right").face(13,.medium,amber)
-                } else { Text("IP 已更换").face(13,.medium,amber).minimumScaleFactor(0.7) }
+                    Image(systemName:"arrow.right").face(13,.medium,Ink.sub)
+                } else { Text("IP 已更换").face(13,.medium,Ink.sub).minimumScaleFactor(0.7) }
             }
             ExitIcons(codes:codes,overlap:5,columnKey:columnKey,outlined:true)
                 .frame(minWidth:aligned ? 16 : nil,alignment:.trailing).measureColumn(columnKey+":flag")
-            let color = (previous != nil && !known.isEmpty) || !aligned ? Ink.main : Ink.sub
+            let color = aligned ? Ink.sub : Ink.main
             if aligned {
                 AddressText(text:label,color:color).measureColumn(columnKey+":ip")
             } else { Text(label).face(13,.regular,color) }
@@ -369,12 +350,12 @@ struct ExitLabel: View {
             else { model.inspect(nearest) }
             return
         }
-        if model.focus == nil, (66...121).contains(y) {
-            let groups = model.traffic.groups(including:nil,frozen:model.frozen,slots:l.slots)
-            let stride = l.gap(groups.count)+126
+        if model.focus == nil, (58...113).contains(y) {
+            let groups = model.headerGroups(l)
+            let stride = l.gap(groups.count)+l.column
             for (i,g) in groups.enumerated() where g.names.first != "REJECT" {
-                let edge = l.right-l.rowWidth(groups.count)+Double(i)*stride+126
-                if x >= edge-126 && x <= edge {
+                let edge = l.right-l.rowWidth(groups.count)+Double(i)*stride+l.column
+                if x >= edge-l.column && x <= edge {
                     if model.preview != g.focus { model.previewNode(g.focus,entering:true) }
                     return
                 }
@@ -385,5 +366,37 @@ struct ExitLabel: View {
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with:event)
         if event.trackingArea === tracking { rootView.model.resetInspection() }
+    }
+}
+
+extension Traffic {
+    func headerGroups(frozen:[String]?,slots:Int,priority:[String] = []) -> [NodeGroup] {
+        let order = frozen ?? self.order
+        if order.count <= slots { return groups(including:nil,frozen:frozen,slots:slots) }
+        // Keep the normal ranking intact unless a column must be collapsed.
+        let all = order+[direct]
+        let ranked = priority + all.filter { !priority.contains($0) }
+        let visible = ranked.prefix(slots)
+        let others = all.filter { !visible.contains($0) }
+        return visible.map { NodeGroup(names:[$0]) } +
+            [NodeGroup(names:others,other:true),NodeGroup(names:["REJECT"])]
+    }
+}
+extension Monitor {
+    func headerGroups(_ layout:Layout) -> [NodeGroup] {
+        var keys = frozen ?? traffic.order
+        var priority = [String]()
+        for watch in watches {
+            guard let result = routing.results[watch.id],result.alert else { continue }
+            for exit in result.highlighted where !priority.contains(exit.node) {
+                priority.append(exit.node)
+                if exit.node != direct && !keys.contains(exit.node) { keys.append(exit.node) }
+            }
+        }
+        return traffic.headerGroups(frozen:keys,slots:layout.slots,priority:priority)
+    }
+    func displayExit(_ node:String) -> ActualExit {
+        let location = evidence.resolve(nil,node:node).location ?? watches.lazy.compactMap { $0.recorded(node) }.first
+        return ActualExit(node:node,location:location)
     }
 }

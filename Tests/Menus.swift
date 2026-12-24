@@ -158,14 +158,31 @@ extension Interaction {
                 check(model.page == .item(group.id) && model.focus == .item(group.id),"notification navigation dismisses editor and selects its group")
                 print("PASS notification navigation dismisses editor and selects group (simulated response)")
                 requestedExit = true
-                command("w",13)
+                // Exercise the fallback without stealing focus from another app.
+                let simulateUnavailable = CommandLine.arguments.contains("--simulate-no-key")
+                @MainActor func ownsCloseTarget() -> Bool {
+                    !simulateUnavailable && app.isActive && window.isKeyWindow
+                }
+                if !ownsCloseTarget() {
+                    app.activate(ignoringOtherApps:true)
+                    window.makeKeyAndOrderFront(nil)
+                    let deadline = uptime()+2
+                    while !ownsCloseTarget() && uptime() < deadline { runLoop(0.02) }
+                }
+                let sentClose = ownsCloseTarget()
+                if sentClose {
+                    command("w",13)
+                } else {
+                    print("SKIP Cmd-W key delivery: foreground unavailable, checking direct window close")
+                    window.performClose(nil)
+                }
                 runLoop(0.2)
                 check(app.activationPolicy() == .accessory && app.windows.allSatisfy { !($0 is DashboardWindow) || !$0.isVisible },"Cmd-W stays accessory")
                 check(model.traffic.history.points.isEmpty && model.traffic.closed.isEmpty,"close releases chart and details")
                 check(!(app.delegate as! App).applicationShouldHandleReopen(app,hasVisibleWindows:false),"reopen handled")
                 runLoop(0.25)
                 check(app.activationPolicy() == .regular && app.windows.contains { $0 is DashboardWindow && $0.isVisible },"reopen dashboard")
-                print("PASS F2 F17 Cmd-W resident accessory releases dashboard data and Finder reopen")
+                print("PASS F2 F17",sentClose ? "Cmd-W" : "direct close","resident accessory releases dashboard data and Finder reopen")
                 command("q",12)
             }}
         }

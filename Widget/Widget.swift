@@ -30,19 +30,23 @@ private struct Provider: TimelineProvider {
             let enriched = sample.map { raw in
                 watches.contains(where:{$0.id.host == nil}) ? IdentityResolver().enrich(raw) : raw
             }
-            completion(Entry(data:Activity.snapshot(enriched,day:day,watches:watches)))
+            let store = LocalStore.host
+            let prefs = store.read("preferences.plist",as:Preferences.self)
+            let records = store.read("records.plist",as:RouteRecords.self)
+            var data = Activity.snapshot(enriched,day:day,watches:watches,records:records)
+            data.showIP = prefs?.widgetIP ?? true
+            completion(Entry(data:data))
         }
     }
 }
 
 private struct Face: View {
-    @Environment(\.widgetFamily) var family
     @Environment(\.widgetRenderingMode) var mode
     let entry: Entry
     var body: some View {
-        Card(data:entry.data,family:family == .systemLarge ? .large : family == .systemMedium ? .medium : .small,
+        Card(data:entry.data,
              mono:mode != .fullColor,preview:entry.preview,placeholder:entry.placeholder)
-        .containerBackground(for:.widget) { Color(hex:0x0F1013) }
+        .containerBackground(for:.widget) { Color(hex:0x17181B) }
         .widgetURL(Destination.dashboard.url)
     }
 }
@@ -51,8 +55,8 @@ struct PulseWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind:widgetKind,provider:Provider()) { Face(entry:$0) }
             .configurationDisplayName("Clash Pulse")
-            .description("查看当日流量、活动地区及关注项的出口。点击打开看板。")
-            .supportedFamilies([.systemSmall,.systemMedium,.systemLarge])
+            .description("查看关注项的出口和最近 24 小时流量。")
+            .supportedFamilies([.systemLarge])
             .contentMarginsDisabled()
             .containerBackgroundRemovable(false)
     }

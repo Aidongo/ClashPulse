@@ -21,7 +21,7 @@ enum Ink {
     static let main = Color(hex:0xF2F3F5), sub = Color(hex:0x9A9EA6), weak = Color(hex:0x777C85)
     static let axis = Color(hex:0x8E939C), purple = Color(hex:0x7D87F2)
     static let local = Color(hex:0x8B9099), bar = Color(hex:0x5B6068), upload = Color(hex:0x7F848D)
-    static let amber = Color(hex:0xE3B557)
+    static let alert = Color(hex:0xFF5A52), warningRow = Color(hex:0xFF453A).opacity(0.12)
     static let line = Color.white.opacity(0.07)
 }
 
@@ -110,8 +110,12 @@ struct Flag: View {
                     ctx.scaleBy(x:bounds.width/40,y:bounds.height/40)
                     draw(in:ctx)
                 }.clipShape(Circle())
+            } else if code == direct {
+                Circle().fill(Color(hex:0x3B3E44))
+                    .overlay(Image(systemName:"house.fill").font(.system(size:size*0.48,weight:.medium)).foregroundStyle(Color(hex:0xDBDDE2)))
+                    .overlay(Circle().strokeBorder(.white.opacity(0.18),lineWidth:0.5))
             } else {
-                Image(systemName:code == direct ? "house" : code == "REJECT" ? "nosign" : "globe")
+                Image(systemName:code == "REJECT" ? "nosign" : "globe")
                     .font(.system(size:size*0.8,weight:.medium)).foregroundColor(Ink.sub)
             }
         }.frame(width:size,height:size).accessibilityLabel(code == direct ? "直连" : Region.name(code))
@@ -305,7 +309,7 @@ enum Icons {
             return image
         }
         guard InstalledApp.declaresIcon(target) else { return nil }
-        let image = NSWorkspace.shared.icon(forFile:target)
+        let image = cropped(NSWorkspace.shared.icon(forFile:target))
         cache.setObject(image,forKey:key)
         if path != target { cache.setObject(image,forKey:aliasKey) }
         return image
@@ -319,7 +323,7 @@ struct AppIcon: View {
     var monochrome = false
     var body: some View {
         Group {
-            if let icon = Icons.load(path,monochrome:monochrome) {
+            if let icon = Icons.load(path,monochrome:monochrome) ?? Icons.load(Icons.lookup(name),monochrome:monochrome) {
                 Image(nsImage:icon).resizable().interpolation(.high)
             } else {
                 ZStack {
@@ -366,12 +370,8 @@ struct AddressText: View {
     var width = 105.0
     var color = Ink.sub
     var body: some View {
-        let long = text.count > 18
-        let middle = text.index(text.startIndex,offsetBy:(text.count+1)/2)
-        let display = long ? String(text[..<middle])+"\n"+String(text[middle...]) : text
-        Text(display).font(.system(size:long ? (width < 140 ? 9 : 11) : 12)).monospacedDigit()
-            .foregroundStyle(color).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.trailing)
-            .frame(width:width,height:long ? 30 : 18,alignment:.trailing).help(text)
+        Text(text).face(13,.regular,color).truncationMode(.middle).minimumScaleFactor(11.0/13)
+            .frame(width:width,height:18,alignment:.trailing).help(text)
     }
 }
 
@@ -388,5 +388,49 @@ extension View {
         #else
         self
         #endif
+    }
+}
+
+extension Icons {
+    private static let paths: NSCache<NSString,NSString> = {
+        let c = NSCache<NSString,NSString>(); c.countLimit = 256; return c
+    }()
+    static func lookup(_ name:String) -> String? {
+        guard !name.isEmpty, !name.contains("/") else { return nil }
+        let key = name.lowercased() as NSString
+        if let cached = paths.object(forKey:key) { return (cached as String).nonempty }
+        let app = ["claude code":"Claude","claude-code":"Claude","claude":"Claude","chatgpt":"ChatGPT","音乐":"Music","终端":"Terminal","微信":"WeChat"][name.lowercased()] ?? name
+        let roots = ["/Applications","/System/Applications","/System/Applications/Utilities","/Applications/Utilities",NSHomeDirectory()+"/Applications"]
+        var match = roots.lazy.map { $0+"/"+app+".app" }.first(where:InstalledApp.declaresIcon)
+        #if !WIDGET
+        if match == nil {
+            match = NSWorkspace.shared.runningApplications.first { running in
+                running.bundleIdentifier == name || running.localizedName?.caseInsensitiveCompare(app) == .orderedSame ||
+                    running.bundleURL?.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(app) == .orderedSame
+            }?.bundleURL?.path
+        }
+        #endif
+        if match == nil { match = AppNames.index[app.lowercased()] }
+        paths.setObject((match ?? "") as NSString,forKey:key)
+        return match
+    }
+    // Crop the opaque artwork once, before creating either colour variant.
+    private static func cropped(_ image:NSImage) -> NSImage {
+        var rect = NSRect(x:0,y:0,width:128,height:128)
+        guard let source = image.cgImage(forProposedRect:&rect,context:nil,hints:nil),
+              let ctx = CGContext(data:nil,width:128,height:128,bitsPerComponent:8,bytesPerRow:512,
+                                  space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue),
+              let pixels = ctx.data?.assumingMemoryBound(to:UInt8.self) else { return image }
+        ctx.draw(source,in:rect)
+        var left = 128,right = 0,top = 128,bottom = 0
+        for i in 0..<16384 where pixels[i*4+3] >= 128 {
+            left = min(left,i%128); right = max(right,i%128)
+            top = min(top,i/128); bottom = max(bottom,i/128)
+        }
+        guard right > left,bottom > top else { return image }
+        let sx = CGFloat(source.width)/128,sy = CGFloat(source.height)/128
+        let crop = CGRect(x:CGFloat(left)*sx,y:CGFloat(top)*sy,width:CGFloat(right-left+1)*sx,height:CGFloat(bottom-top+1)*sy)
+        guard let art = source.cropping(to:crop) else { return image }
+        return NSImage(cgImage:art,size:crop.size)
     }
 }

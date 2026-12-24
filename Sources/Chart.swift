@@ -9,22 +9,18 @@ struct Layout {
     }
     var split: Double { height-min(280,max(224,height*248/740)) }
     var base: Double { split-68 }
-    var top: Double { 184 }
+    var top: Double { 196 }
     var right: Double { width-32 }
     var span: Double { right-32 }
-    // Reserve 250 points for the headline and 20 before the first node.
-    private var available: Double { span-270 }
-    var slots: Int { min(4,max(1,Int((available+10)/136)-2)) }
-    func gap(_ count: Int) -> Double {
-        max(10,min(28,(available-126*Double(count))/Double(max(1,count-1))))
-    }
-    func rowWidth(_ count: Int) -> Double {
-        min(available,126*Double(count)+Double(count-1)*gap(count))
-    }
-    // Only the trailing count column can lose up to 12 points at the minimum.
-    func countWidth(_ count: Int) -> Double {
-        rowWidth(count)-Double(count-1)*(126+gap(count))
-    }
+    var compact: Bool { width < 960 }
+    var column: Double { 164 }
+    var blocked: Double { compact ? 34 : 84 }
+    var slots: Int { min(4,max(1,Int((span-blocked-(compact ? 206 : 272))/(column+gap(0)))-1)) }
+    func gap(_ count:Int) -> Double { compact ? 14 : 24 }
+    func rowWidth(_ count:Int) -> Double { Double(count-1)*(column+gap(count))+blocked }
+    func countWidth(_ count:Int) -> Double { blocked }
+    func marker(_ x:Double) -> Double { max(120,min(right-19,x)) }
+
 }
 
 struct Chart: View {
@@ -106,21 +102,17 @@ struct Chart: View {
             if offline { ctx.stroke(p,with:.color(Ink.local),lineWidth:2) }
         }
         guard active || !points.isEmpty else { return }
-        for i in 1...5 {
-            let px = 32+span*Double(i)/5
-            line(CGPoint(x:px,y:top),CGPoint(x:px,y:base),.white.opacity(0.05))
-        }
         for i in 0...2 {
             let v = traffic.history.ceiling*Double(i)/2
             let py = y(v)
             line(CGPoint(x:32,y:py),CGPoint(x:right,y:py),.white.opacity(i == 0 ? 0.12 : 0.07))
-            if i > 0 { label(volume(v,speed:true).replacingOccurrences(of:".0 ",with:" "),32,py-10) }
+            if i == 2 { label(volume(v,speed:true).replacingOccurrences(of:".0 ",with:" "),32,py-10) }
         }
         label("5 分钟前",32,base+18)
         label("现在",right,base+18,.trailing)
         guard !points.isEmpty else { return }
 
-        func curve(_ color: Color, _ width: Double, fill: Bool = false, _ value: (Point)->Double) {
+        func curve(_ color: Color, _ width: Double, fill: Bool = false, fillTop: Double? = nil, _ value: (Point)->Double) {
             var path = Path(), area = Path()
             var first = 0.0
             for i in points.indices {
@@ -137,9 +129,10 @@ struct Chart: View {
                     area.closeSubpath()
                 }
             }
-            if fill {
-                ctx.fill(area,with:.linearGradient(Gradient(colors:[color.opacity(0.4),color.opacity(0.02)]),
-                    startPoint:CGPoint(x:0,y:top),endPoint:CGPoint(x:0,y:base)))
+            let origin = fillTop ?? top
+            if fill && origin < base {
+                ctx.fill(area,with:.linearGradient(Gradient(colors:[color.opacity(color == Ink.alert ? 0.5 : 0.4),color.opacity(color == Ink.alert ? 0.04 : 0.02)]),
+                    startPoint:CGPoint(x:0,y:origin),endPoint:CGPoint(x:0,y:base)))
             }
             ctx.stroke(path,with:.color(color),style:StrokeStyle(lineWidth:width,lineJoin:.round))
         }
@@ -154,29 +147,46 @@ struct Chart: View {
         if focus != nil { curve(Color(hex:0x3E4148),1.75) { $0.total.down } }
         else { curve(Ink.upload,1.75) { $0.total.up } }
         let tint: Color = focus == .nodes([direct]) ? Ink.local : Ink.purple
+        let originalPlot = ctx
+        if case .item(let id) = focus {
+            var regions = Path()
+            var start:Double?
+            for p in points {
+                if p.wrong.contains(id) && start == nil { start = x(p) }
+                if !p.wrong.contains(id), let from = start {
+                    regions.addRect(CGRect(x:from,y:top-2,width:x(p)-from,height:base-top+4))
+                    start = nil
+                }
+            }
+            if let start { regions.addRect(CGRect(x:start,y:top-2,width:max(0,right+2-start),height:base-top+4)) }
+            ctx.clip(to:regions,options:.inverse)
+        }
         curve(tint,2.25,fill:true) { $0.value(focus).down }
+        ctx = originalPlot
         if case .item(let id) = focus {
             let original = ctx
             var marked = false
-            var start: Int?
-            for i in 0...points.count {
-                if i < points.count && points[i].wrong.contains(id) {
-                    if start == nil { start = i }
-                    continue
+            var i = 0
+            while i < points.count {
+                guard points[i].wrong.contains(id) else { i += 1; continue }
+                let first = i
+                var peak = 0.0
+                while i < points.count, points[i].segment == points[first].segment, points[i].wrong.contains(id) {
+                    peak = max(peak,points[i].value(focus).down)
+                    i += 1
                 }
-                guard let first = start else { continue }
-                start = nil
                 let begin = x(points[first]), end = i < points.count ? x(points[i]) : right
                 ctx = original
-                ctx.clip(to:Path(CGRect(x:begin,y:top,width:max(0,end-begin),height:base-top)))
-                curve(Ink.amber,2.25,fill:true) { $0.value(focus).down }
+                ctx.clip(to:Path(CGRect(x:begin,y:top-2,width:max(0,end-begin),height:base-top+4)))
+                let origin = peak > 0 ? max(top,y(peak)) : base
+                curve(Ink.alert,2.25,fill:true,fillTop:origin) { $0.value(focus).down }
                 ctx = original
                 if !marked {
                     marked = true
-                    line(CGPoint(x:begin,y:base-44),CGPoint(x:begin,y:base),Ink.amber.opacity(0.6))
-                    let stamp = points[first].date?.formatted(.dateTime.hour(.twoDigits(amPM:.omitted)).minute(.twoDigits)) ?? ""
-                    ctx.draw(Text(stamp+" 起走错").font(.system(size:11,weight:.medium)).foregroundColor(Ink.amber),
-                             at:CGPoint(x:min(begin+7,right-90),y:base-41),anchor:.leading)
+                    line(CGPoint(x:begin,y:top),CGPoint(x:begin,y:base),Ink.alert.opacity(0.6),dashed:true)
+                    let stamp = (points[first].incidentStarts[id] ?? points[first].date).map(clockLabel) ?? ""
+                    ctx.draw(Text(stamp).font(.system(size:12,weight:.medium)).foregroundColor(Ink.alert),
+                             at:CGPoint(x:layout.marker(begin),y:top-14),anchor:.center)
                 }
             }
         }

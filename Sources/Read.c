@@ -106,3 +106,41 @@ done:
     return ok;
 }
 #endif
+
+#ifndef WIDGET
+// A separate wake pipe cancels even an idle transfer. The caller owns both
+// ends until this worker has returned. curl strips HTTP chunk framing.
+void read_rejections(int cancel_fd, void *ctx, Receiver receive) {
+    CURL *curl = curl_easy_init();
+    CURLM *multi = curl_multi_init();
+    int added = 0, running = 1, ready = 0;
+    if (!curl || !multi) goto done;
+    SET(CURLOPT_PROXY, "");
+    SET(CURLOPT_UNIX_SOCKET_PATH, "/tmp/verge/verge-mihomo.sock");
+    SET(CURLOPT_URL, BASE "/logs?level=info");
+    SET(CURLOPT_HTTPGET, 1L);
+    SET(CURLOPT_FOLLOWLOCATION, 0L);
+    SET(CURLOPT_NOSIGNAL, 1L);
+    SET(CURLOPT_CONNECTTIMEOUT_MS, 1600L);
+    SET(CURLOPT_FAILONERROR, 1L);
+    SET(CURLOPT_WRITEDATA, ctx);
+    SET(CURLOPT_WRITEFUNCTION, receive);
+    if (curl_multi_add_handle(multi,curl) != CURLM_OK) goto done;
+    added = 1;
+    while (running && curl_multi_perform(multi,&running) == CURLM_OK && running) {
+        long code = 0;
+        curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&code);
+        if (code && code != 200) break;
+        if (code == 200 && !ready) {
+            receive(NULL,0,0,ctx);
+            ready = 1;
+        }
+        struct curl_waitfd stop = {cancel_fd,CURL_WAIT_POLLIN,0};
+        if (curl_multi_wait(multi,&stop,1,60000,NULL) != CURLM_OK || stop.revents) break;
+    }
+done:
+    if (added) curl_multi_remove_handle(multi,curl);
+    if (multi) curl_multi_cleanup(multi);
+    if (curl) curl_easy_cleanup(curl);
+}
+#endif

@@ -79,7 +79,7 @@ import SwiftUI
     }
 }
 
-private struct NotificationPreview: View {
+struct NotificationPreview: View {
     let text: NoticeText
     var body: some View {
         HStack(alignment:.top,spacing:12) {
@@ -136,6 +136,9 @@ extension Interaction {
         check(app.widgetReloadCount == reloads+1,"A20 changed watch coalesces to one refresh")
         for _ in 0..<20 { app.testWidgetRefresh() }; runLoop(0.2)
         check(app.widgetReloadCount == reloads+1,"A20 unchanged widget content never refreshes")
+        app.monitor.watches[0].mutedUntil = Date().addingTimeInterval(200)
+        app.testWidgetRefresh(); runLoop(0.2)
+        check(app.widgetReloadCount == reloads+1,"A20 nonvisual changes do not reload the widget")
         print("PASS A20 visible status normal/wrong/offline each10s; local appearance wrong1 template0; widget coalescing and content dedup")
     }
     static func runtimeModes() {
@@ -218,7 +221,7 @@ extension Interaction {
         try dashboard("wrong","3.1-02-走错出口","点选走错的 GPT 组",sheet:true)
         try dashboard("settings","3.1-03-设置组","基准与常用推荐",sheet:true)
         try png(Gallery(),"3.1-05-桌面组件",size:CGSize(width:900,height:880))
-        index.append("| [3.1-05-桌面组件](3.1-05-桌面组件.png) | 1800 × 1760 | 组置顶、大小组件、单色与断线 |")
+        index.append("| [3.1-05-桌面组件](3.1-05-桌面组件.png) | 1800 × 1760 | 大号组件和单色预览 |")
         for state in ["same","wrong","ip-change","unverified","idle","unavailable","same-country","multiple","missing"] {
             try dashboard(state,"3.1-状态-"+state,state)
         }
@@ -276,7 +279,7 @@ extension Interaction {
                 index.append("| [\(name)](\(name).png) | \(width*2) × \(width == 1140 ? 1480 : 1280) | A19 三出口五成员、渐隐与底部留白 |")
             }
         }
-        index.append("| [3.1-A19-直连顶部列](3.1-A19-直连顶部列.png) | 2280 × 1480 | 直连走错的连接数和琥珀条 |")
+        index.append("| [3.1-A19-直连顶部列](3.1-A19-直连顶部列.png) | 2280 × 1480 | 直连走错的速度和红色占比条 |")
         for line in index.dropFirst(6) where line.hasPrefix("|") {
             let filename = line.components(separatedBy:"](")[1].components(separatedBy:")")[0]
             let image = NSBitmapImageRep(data:try Data(contentsOf:folder.appendingPathComponent(filename)))!
@@ -312,27 +315,27 @@ extension Interaction {
                     for y in 0..<bitmap.pixelsHigh {
                         for x in 0..<bitmap.pixelsWide {
                             let color = bitmap.colorAt(x:x,y:y)!.usingColorSpace(.deviceRGB)!
-                            if color.alphaComponent > 0.6 && color.redComponent > 0.65 && color.greenComponent > 0.45 &&
-                                color.redComponent-color.greenComponent > 0.1 && color.blueComponent < 0.55 {
+                            if color.alphaComponent > 0.6 && color.redComponent > 0.65 && color.greenComponent < 0.48 &&
+                                color.redComponent-color.greenComponent > 0.32 && color.blueComponent < 0.55 {
                                 xs.append(Double(x)+0.5); ys.append(Double(y)+0.5)
                             }
                         }
                     }
-                    check(!xs.isEmpty,"actual status item amber pixels")
+                    check(!xs.isEmpty,"actual status item red pixels")
                     let size = button.image!.size
                     let rect = NSRect(x:bounds.midX-size.width/2,y:bounds.midY-size.height/2,width:size.width,height:size.height)
                     let expectedX = (rect.minX+rect.width*790/900)*2
                     let viewY = button.isFlipped ? rect.minY+rect.height*672/900 : rect.maxY-rect.height*672/900
                     let expectedY = (button.isFlipped ? viewY : bounds.height-viewY)*2
                     let centerX = xs.reduce(0,+)/Double(xs.count), centerY = ys.reduce(0,+)/Double(ys.count)
-                    check(abs(centerX-expectedX) <= 1 && abs(centerY-expectedY) <= 1,"amber center equals endpoint")
-                    check(zip(xs,ys).allSatisfy { hypot($0-expectedX,$1-expectedY) < 5 },"only terminal circle is amber")
-                    report.append(String(format:"%@ actual button %@: amber=(%.2f,%.2f), endpoint=(%.2f,%.2f), pixels=%d",dark ? "dark" : "light",button.isFlipped ? "flipped" : "unflipped",centerX,centerY,expectedX,expectedY,xs.count))
+                    check(abs(centerX-expectedX) <= 1 && abs(centerY-expectedY) <= 1,"red center equals endpoint")
+                    check(zip(xs,ys).allSatisfy { hypot($0-expectedX,$1-expectedY) < 5 },"only terminal circle is red")
+                    report.append(String(format:"%@ actual button %@: red=(%.2f,%.2f), endpoint=(%.2f,%.2f), pixels=%d",dark ? "dark" : "light",button.isFlipped ? "flipped" : "unflipped",centerX,centerY,expectedX,expectedY,xs.count))
                 }
             }
         }
         try report.joined(separator:"\n").write(to:URL(fileURLWithPath:".build/acceptance/菜单栏圆点断言.txt"),atomically:true,encoding:.utf8)
-        print("PASS A14 real NSStatusItem light/dark normal/wrong/offline amber centroid matches endpoint; removed immediately")
+        print("PASS A14 real NSStatusItem light/dark normal/wrong/offline red centroid matches endpoint; removed immediately")
     }
 
     static func groupBehavior() throws {
@@ -372,7 +375,7 @@ extension Interaction {
         model.clear(all:true)
         check(file.load().isEmpty,"clear all")
         let before = NoticeText([RouteNotice(id:Demo31.id,token:"mock",name:"GPT",expected:.node(Demo.japan),result:RouteResult(status:.wrong,wrong:[ActualExit(node:direct)]))])
-        check(before.title == "GPT 没走代理" && before.body.contains("本机网络"),"direct notification copy")
+        check(before.title == "GPT 走错出口" && before.body == "直连，应为"+Demo.japan,"direct notification copy")
         print("PASS A4 A12 A13 group CRUD invalid IP canonical save expectation cancel clear2 legacy-unseen notification-copy")
     }
 }
@@ -484,24 +487,24 @@ extension Interaction {
         check(liveShare.count == 1 && liveShare.down == 6000,"A19 production Traffic.sample already counts direct group activity")
         let directFrames = frames(Dashboard(model:multiple),size:CGSize(width:1140,height:740),capture:"3.1-A19-直连顶部列")
         let bar = directFrames["node:"+direct+":bar"]!
-        check(directFrames["node:"+direct+":count"] != nil && bar.width > 0,"A19 wrong direct column active with count and bar")
+        check(directFrames["node:"+direct+":speed"] != nil && bar.width > 0,"A19 wrong direct column active with speed and bar")
         let bitmap = NSBitmapImageRep(data:try Data(contentsOf:URL(fileURLWithPath:".build/acceptance/3.1-A19-直连顶部列.png")))!
-        var amber = 0
+        var red = 0
         for y in Int(bar.minY*2)..<Int(bar.maxY*2) {
             for x in Int(bar.minX*2)..<Int(bar.maxX*2) {
                 let color = bitmap.colorAt(x:x,y:y)!.usingColorSpace(.deviceRGB)!
-                if color.redComponent > 0.65 && color.greenComponent > 0.45 && color.blueComponent < 0.55 && color.redComponent-color.greenComponent > 0.1 { amber += 1 }
+                if color.redComponent > 0.65 && color.greenComponent < 0.48 && color.blueComponent < 0.55 && color.redComponent-color.greenComponent > 0.32 { red += 1 }
             }
         }
-        check(amber > 20,"A19 wrong direct actual header bar is amber and not dim")
-        print("PASS A19 direct: real sampler count1 speed6000, fixture count1, native column/count present, amber pixels",amber)
+        check(red > 20,"A19 wrong direct actual header bar is red and not dim")
+        print("PASS A19 direct: real sampler count1 speed6000, fixture count1, native column/speed present, red pixels",red)
         for state in ["wrong","same-country"] {
             let fixture = Demo31.model(state)
             check(fixture.routing.results[Demo31.id]?.actual.count == 2 && fixture.watches[0].members?.count == 3,"A19 default fixture really has two exits and three members")
             let f = frames(Dashboard(model:fixture),size:CGSize(width:1140,height:740))
             let last = f["details:members"]!, viewport = f["details:viewport"]!
             print("A19 default common geometry",state,last,viewport)
-            check(last.minY >= viewport.minY && last.maxY <= 724.5 && last.height == 34,"A19 default1140x740 two exits three members fully visible with bottom16")
+            check(last.minY >= viewport.minY && last.maxY <= 724.5 && last.height == 36,"A19 default1140x740 two exits three members fully visible with bottom16")
             check(abs(viewport.maxY-740)<0.5 && f["details:fade"] == nil,"A19 fitted details have full viewport and no fade")
             print("PASS A19 default fit",state,"member",last,"bottom gap",740-last.maxY,"no fade")
             evidence.append("default 1140x740 \(state): 2 exits/3 members, last row \(last.minY)...\(last.maxY), bottom gap \(740-last.maxY), no fade")
@@ -514,7 +517,7 @@ extension Interaction {
                 let ip = fixture.watches.compactMap { f[$0.linkToken+":ip"] }
                 check(flag.count == 3 && ip.count == 3,"all watch columns measured")
                 check(flag.allSatisfy { abs($0.maxX-flag[0].maxX) < 0.5 } && ip.allSatisfy { abs($0.maxX-ip[0].maxX) < 0.5 },"A19 watch flag and IP columns aligned")
-                check(f["groupGlyph"]?.width == 18,"group glyph visual size18")
+                check(f["groupGlyph"] == nil && fixture.watches[0].iconApp == "Terminal","group uses first app")
                 evidence.append("watch \(Int(width)) \(state): flag right \(flag[0].maxX), address right \(ip[0].maxX), max error <0.5pt")
             }
             let fixture = Demo31.model("wrong")
@@ -535,10 +538,11 @@ extension Interaction {
             fixture.routing.update(watches:fixture.watches,flows:flows,online:true,nodes:nil,measurements:[],
                 locations:["0":Location(ip:"2001:db8:1234:5678:90ab:cdef:1234:5678",region:"US"),"1":Demo.jp],time:300,date:fixture.day.last,calendar:.current)
             let height = width == 1140 ? 740.0 : 640.0
+            fixture.mute(fixture.watches[0].linkToken)
             let target = "details-bottom-"+fixture.watches[0].linkToken
             let initial = frames(Dashboard(model:fixture),size:CGSize(width:width,height:height),capture:"3.1-A19-三个出口-"+String(Int(width)))
             if width == 720 {
-                check(initial["node:"+longNode+":wrong"] != nil && initial["node:"+longNode+":expected"] == nil,"merged expected and wrong exits prefer wrong label")
+                check(initial["node:"+longNode+":speed"] != nil && initial["node:"+longNode+":expected"] == nil,"speed replaces text labels")
                 check(initial["node:"+longNode+":address:2001:db8:1234:5678:90ab:cdef:1234:5678"] != nil && initial["node:"+longNode+":region:US"] != nil,"merged exits show wrong country and address")
             }
             check(fixture.routing.results[Demo31.id]?.actual.count == 3 && fixture.watches[0].members?.count == 5,"A19 overflow fixture really has three exits and five members")

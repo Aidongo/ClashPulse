@@ -24,17 +24,17 @@ extension Interaction {
             check(point.leaders.allSatisfy { $0.speed == point.value(.item(.app($0.app))).down },"raw hover")
         }
         let layout = Layout(width:1140,height:740)
-        check(layout.span == 1076 && layout.gap(4) == 28,"chart layout")
+        check(layout.span == 1076 && layout.gap(4) == 24,"chart layout")
         let many = Demo.model("many").traffic
         for width in stride(from:720,through:1440,by:4) {
             let l = Layout(width:Double(width),height:640)
-            let groups = many.groups(including:nil,slots:l.slots)
+            let groups = many.headerGroups(frozen:nil,slots:l.slots)
             check(groups.flatMap(\.names) == many.order+[direct,"REJECT"],"no node dropped")
             check(groups.count <= 6 && l.gap(groups.count) >= 10,"column limits")
-            let used = (126+l.gap(groups.count))*Double(groups.count-1)+l.countWidth(groups.count)
-            check(l.span-used >= 270 && l.countWidth(groups.count) >= 114,"speed room")
-            check((l.width-1)/2-40 >= 319 && l.split+44+5*34 <= l.height,"add bounds")
-            check(groups.count == 6 || l.span < 270+136*Double(groups.count+1)-10,"use available slots")
+            let used = (164+l.gap(groups.count))*Double(groups.count-1)+l.countWidth(groups.count)
+            check(l.span-used >= (l.compact ? 206 : 272) && l.countWidth(groups.count) == l.blocked,"speed room")
+            check((l.width-1)/2-40 >= 319 && l.split+44+5*36 <= l.height,"add bounds")
+            check(groups.count == 6 || l.span < (l.compact ? 206 : 272)+l.blocked+(l.column+l.gap(0))*Double(groups.count),"use available slots")
         }
         print("PASS header and popup 720...1440 step 4")
         groupedExits()
@@ -94,6 +94,8 @@ extension Interaction {
         add.remove(.host("new.example"))
         check(!add.contains(.host("new.example")) && !add.page.isSearch,"remove")
         add.showAdd()
+        check(add.search == "new.example","reopening add restores unfinished search")
+        add.search = ""
         key(125,add); key(125,add); key(126,add)
         let candidate = add.candidates[1]
         key(36,add)
@@ -254,7 +256,7 @@ extension Interaction {
             }
             ink(32,81,62,42,"speed")
             ink(64,split+52,60,18,"watch")
-            ink(w-155,66,66,20,"blocked")
+            ink(w-32-Layout(width:w,height:640).blocked,58,30,22,"blocked")
             ink(w-86,11,22,28,"delay")
             ink(w-53,11,25,28,"details")
             ink(w-71,split+52,39,18,"usage")
@@ -411,7 +413,12 @@ extension Interaction {
                     v.cacheDisplay(in:crop,to:b)
                     return b.representation(using:.png,properties:[:])!
                 }
-                check(bitmap(host) == bitmap(expected),"rendered candidates "+name)
+                let actual = bitmap(host), fresh = bitmap(expected)
+                if actual != fresh {
+                    try? actual.write(to:URL(fileURLWithPath:".build/updated-rows.png"))
+                    try? fresh.write(to:URL(fileURLWithPath:".build/fresh-rows.png"))
+                }
+                check(actual == fresh,"rendered candidates "+name)
                 referenceWindow.close()
                 if name == "key-mark" {
                     check(model.search == "zhao" && model.candidates.isEmpty,"marked text")
@@ -471,7 +478,9 @@ extension Interaction {
             return name == "seed.example" ? Finding() : Finding(route:Route(node:Demo.japan,rule:"Mock"),location:Demo.sg)
         })
         monitor.start()
-        runLoop(0.2)
+        let deadline = uptime()+2
+        while monitor.traffic.rows.isEmpty && uptime() < deadline { runLoop(0.01) }
+        check(monitor.traffic.rows.count == 2,"first synthetic sample before app follow")
         let start = uptime()
         monitor.add(.app("Example"))
         check(monitor.exits(.app("Example")).first?.1 == .pending,"loading app")

@@ -156,24 +156,33 @@ struct NoticeText {
     var title = "", body = ""
     init(_ notices: [RouteNotice]) {
         guard let first = notices.first else { return }
+        func actual(_ notice:RouteNotice) -> ActualExit? {
+            notice.result.wrong.first(where:{$0.node == direct}) ?? notice.result.wrong.first ?? notice.result.actual.first
+        }
         if notices.count > 1 {
-            let allWrong = notices.allSatisfy { $0.result.status == .wrong }
-            title = "\(notices.count) 组"+(allWrong ? "走错出口" : "出口需要确认")
-            body = notices.map(\.name).joined(separator:"、")+(allWrong ? " 的出口均与基准不符" : " 的出口状态需要确认")
+            title = notices.map(\.name).joined(separator:"、")+(notices.allSatisfy { $0.result.status == .wrong } ? " 走错出口" : " 出口需要确认")
+            let exits = notices.compactMap(actual)
+            let names = ExitName.labels(exits)
+            body = exits.compactMap { names[$0.node] }.joined(separator:"、")
         } else if first.result.status == .missing {
-            title = first.name+" 基准节点已不存在"
-            body = "请打开看板重新选择基准节点。"
+            title = first.name+" 的基准已失效"
         } else if first.result.status == .unverified {
             title = first.name+" 出口未核实"
             body = "节点已变化，暂时测不到出口 IP。"
-        } else if first.result.wrong.contains(where:{$0.node == direct}) {
-            title = first.name+" 没走代理"
-            body = "基准 \(first.expected.label)，现在是直连，用的是本机网络"
         } else {
             title = first.name+" 走错出口"
-            let actual = first.result.wrong.first
-            body = "基准 \(first.expected.label)，现在走 \(actual?.node ?? "不确定")" +
-                (actual?.location.map { "\n出口 IP "+$0.ip } ?? "")
+            let exit = actual(first)
+            var current = exit.map { ExitName.label($0.node,region:$0.region) } ?? "不确定"
+            var expected: String
+            switch first.expected {
+            case .ip(let ip): expected = first.reference?.region.nonempty.map(Region.name) ?? ip
+            case .node(let node): expected = ExitName.label(node,region:first.reference?.region ?? "")
+            }
+            if current == expected {
+                current = exit?.location?.ip ?? current
+                expected = first.reference?.ip ?? first.expected.label
+            }
+            body = current+"，应为"+expected
         }
     }
 }
