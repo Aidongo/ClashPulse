@@ -27,7 +27,7 @@ extension Interaction {
             AXUIElementCopyAttributeValue(ownApp,"AXChildren" as CFString,&value)
         }
         func labels(_ item: Any, depth: Int = 0) -> [String] {
-            guard depth < 12, let element = item as? NSObject else { return [] }
+            guard depth < 20, let element = item as? NSObject else { return [] }
             // SwiftUI accessibility nodes expose the AppKit selectors without
             // declaring conformance to the optional Objective-C protocol.
             func field(_ name: String) -> Any? {
@@ -54,7 +54,41 @@ extension Interaction {
                 check(details.contains("按应用排序"),"accessible app sort while icon hidden")
                 check(details.contains { $0.contains(model.traffic.displayName("Photos")) },"localized details")
                 print("PASS macOS AX 8 labels, 2 full tooltips, app sort, localized details and reduced motion policy")
-                NSApp.terminate(nil)
+                let cases = [
+                    ("add",["应用或域名","GPT，ChatGPT 和相关域名","关闭添加"]),
+                    ("item",["以现在为准","选择其他基准","包含","更多操作"]),
+                    ("set",["现在","基准","更改基准","关窗后也提醒","走错时提醒"]),
+                    ("base",["返回 GPT","现在的 IP","现在的节点","其他节点","输入 IP","不设基准"]),
+                    ("nodes",["返回 基准","直连",Demo.japan]),
+                    ("mem",["加入成员","chat.example","含子域名","移除 chat.example"]),
+                    ("join",["返回","加入成员搜索"]),
+                    ("denied",["系统通知未开启","去开启系统通知"]),
+                    ("login-off",["关窗后也提醒"]),
+                    ("missing",["基准节点已不存在"]),
+                    ("muted",["今天已静音"]),
+                    ("unknown",["不确定"]),
+                    ("long",["2001:db8:1234:5678:90ab:cdef:1234:5678"]),
+                    ("recommended",["常用节点","近 7 天占 92%"]),
+                    ("browser",["浏览器打开的所有网页都会算进这一组"]),
+                    ("recent",["最近走错"])
+                ]
+                @MainActor func verify(_ index:Int) {
+                    guard index < cases.count else {
+                        print("PASS B6 B7 native AX rows and actions for seven pages, permissions, mute, missing, IPv6, recommendation and browser warning")
+                        NSApp.terminate(nil); return
+                    }
+                    let (state,required) = cases[index]
+                    host.rootView = Dashboard(model:Demo32.model(state))
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.45) {
+                        host.layoutSubtreeIfNeeded()
+                        let names = (host.accessibilityChildren() ?? []).flatMap { labels($0) }
+                        let absent = required.filter { text in !names.contains { $0.contains(text) } }
+                        check(absent.isEmpty,"B7 AX "+state+" missing "+absent.joined(separator:","))
+                        if state == "login-off" { check(!names.contains(where:{$0.contains("随开机启动")}),"B6 login-off text") }
+                        verify(index+1)
+                    }
+                }
+                verify(0)
             }
         }
         app.run()

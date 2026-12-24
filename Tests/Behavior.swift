@@ -33,7 +33,7 @@ extension Interaction {
             check(groups.count <= 6 && l.gap(groups.count) >= 10,"column limits")
             let used = (126+l.gap(groups.count))*Double(groups.count-1)+l.countWidth(groups.count)
             check(l.span-used >= 270 && l.countWidth(groups.count) >= 114,"speed room")
-            check(l.addOrigin.x >= 32 && l.addOrigin.x+316 <= l.right && l.addOrigin.y+199 <= l.height,"add bounds")
+            check((l.width-1)/2-40 >= 319 && l.split+44+5*34 <= l.height,"add bounds")
             check(groups.count == 6 || l.span < 270+136*Double(groups.count+1)-10,"use available slots")
         }
         print("PASS header and popup 720...1440 step 4")
@@ -82,22 +82,22 @@ extension Interaction {
         add.showAdd()
         add.search = "bad/.example"
         key(36,add)
-        check(add.adding && add.watches.count == 3,"invalid")
+        check(add.page.isSearch && add.watches.count == 3,"invalid")
         add.search = "NEW.example"
         key(36,add)
-        check(!add.adding && add.contains(.host("new.example")) && add.sources.dormant.contains("new.example"),"add")
+        check(!add.page.isSearch && add.contains(.host("new.example")) && add.sources.dormant.contains("new.example"),"add")
         add.showAdd()
         add.search = "new.example"
         key(36,add)
-        check(add.adding && add.watches.count == 4,"duplicate")
+        check(add.page.isSearch && add.watches.count == 4,"duplicate")
         key(53,add)
         add.remove(.host("new.example"))
-        check(!add.contains(.host("new.example")) && !add.adding,"remove")
+        check(!add.contains(.host("new.example")) && !add.page.isSearch,"remove")
         add.showAdd()
         key(125,add); key(125,add); key(126,add)
         let candidate = add.candidates[1]
         key(36,add)
-        check(add.contains(candidate.id) && !add.adding,"keyboard")
+        check(add.contains(candidate.id) && !add.page.isSearch,"keyboard")
         let app = Subject.app("Terminal")
         let scoped = Demo.model("home")
         scoped.remove(app)
@@ -390,7 +390,8 @@ extension Interaction {
         model.traffic.rows.append(Line(connection:photo,speed:Pair(),age:1))
         model.traffic.rows.append(Demo.row(102,host:"chatbox.example",app:0,node:Demo.japan,speed:0,mb:2,minutes:3))
         click(528,518)
-        check(model.adding,"open add")
+        check(model.page.isSearch,"open add")
+        runLoop(0.28)
         if let editor = window.firstResponder as? NSTextView {
             let defaultRange = NSRange(location:NSNotFound,length:0)
             func snapshot(_ name: String) {
@@ -405,7 +406,7 @@ extension Interaction {
                 expected.layoutSubtreeIfNeeded()
                 runLoop(0.04)
                 func bitmap(_ v: NSView) -> Data {
-                    let crop = NSRect(x:270,y:588,width:160,height:135)
+                    let crop = NSRect(x:590,y:536,width:530,height:180)
                     let b = v.bitmapImageRepForCachingDisplay(in:crop)!
                     v.cacheDisplay(in:crop,to:b)
                     return b.representation(using:.png,properties:[:])!
@@ -417,7 +418,7 @@ extension Interaction {
                 } else if name == "key-commit" {
                     check(model.search == "照片" && model.candidates.contains { $0.id == .app("照片服务") },"Chinese commit")
                 } else {
-                    check(model.candidates.allSatisfy { $0.id.name.localizedCaseInsensitiveContains(model.search) },"typed filter")
+                    check(model.candidates.allSatisfy { ($0.id == Monitor.gptID ? "GPT ChatGPT OpenAI" : $0.id.name).localizedCaseInsensitiveContains(model.search) },"typed filter")
                 }
             }
             for (i,ch) in "ChatBox".enumerated() {
@@ -531,6 +532,7 @@ extension Interaction {
             let finder = FileManager.default.displayName(atPath:path)
             check(title == finder || title+".app" == finder,"Finder name")
         }
+        model.showAdd()
         for query in [title,"wechat"] {
             model.search = query
             check(model.candidates.contains { $0.id == .app(raw) },"candidate native and localized")

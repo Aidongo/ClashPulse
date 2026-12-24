@@ -16,7 +16,7 @@ for argument in "$@"; do
 done
 binary=".build/performance-$mode"
 xcrun clang -O2 -c Sources/Read.c -o .build/PerfRead.o
-xcrun swiftc -j 2 -O -D PERFORMANCE -parse-as-library -target "$(uname -m)-apple-macosx14.0" -import-objc-header Sources/Read.h Sources/{App,Connections,Summary,Style,Identity,Traffic,Probe,Watches,Detection,Model,Chart,Dashboard,Details,Routing,Storage,System,Groups,Status}.swift Widget/Ledger.swift .build/PerfRead.o -lcurl -o "$binary"
+xcrun swiftc -j 2 -O -D PERFORMANCE -parse-as-library -target "$(uname -m)-apple-macosx14.0" -import-objc-header Sources/Read.h Sources/{App,Connections,Summary,Style,Identity,Traffic,Probe,Watches,Detection,Model,Chart,Dashboard,Details,Routing,Storage,System,Groups,WatchNavigation,Status}.swift Widget/Ledger.swift .build/PerfRead.o -lcurl -o "$binary"
 python3 - "$binary" "$@" <<'PY'
 import subprocess, time, sys, json
 from pathlib import Path

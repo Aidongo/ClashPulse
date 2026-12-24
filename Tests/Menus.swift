@@ -153,9 +153,9 @@ extension Interaction {
                 else if !locked { print("SKIP restored key ownership: foreground changed during test") }
                 print("PASS Cmd-M and restore")
                 let group = Watch(id:.group("notification-open"),groupName:"通知测试组",members:[.host("notice.example")])
-                model.watches = [group]; model.editing = group
+                model.watches = [group]; model.page = .baseline(group.id)
                 model.system.open?(group.linkToken)
-                check(model.editing == nil && model.focus == .item(group.id),"notification navigation dismisses editor and selects its group")
+                check(model.page == .item(group.id) && model.focus == .item(group.id),"notification navigation dismisses editor and selects its group")
                 print("PASS notification navigation dismisses editor and selects group (simulated response)")
                 requestedExit = true
                 command("w",13)

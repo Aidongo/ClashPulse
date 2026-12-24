@@ -33,8 +33,14 @@ struct FocusExit {
     @Published var rate = Pair()
     @Published var focus: Focus?
     @Published var details = false
-    @Published var adding = false
-    @Published var search = ""
+    @Published var page = WatchPage.apps
+    var pageDirection = 0
+    var editingName: (id:Subject,text:String)?
+    @Published var removal: RemovedWatch?
+    var removalTask: DispatchWorkItem?
+    var returnTask: Task<Void,Never>?
+    var candidateOrder = [Subject]()
+    @Published var search = "" { didSet { if search != oldValue { cursor = 0; freezeCandidates() } } }
     @Published var cursor = 0
     @Published var expanded: Line?
     @Published var watches: [Watch]
@@ -56,8 +62,7 @@ struct FocusExit {
     var ledger: Ledger
     @Published var day: DayUsage
     @Published var routing = RouteMonitor()
-    @Published var editing: Watch?
-    @Published var editorError = ""
+    @Published var inputError = ""
     var dashboard = true, panel = false, sleeping = false, reduced = false
     var catalog: Set<String>?
     var onChange: (() -> Void)?
@@ -66,7 +71,7 @@ struct FocusExit {
     private var lastCounters: Pair?
     private var disconnected = false
     private var measurements = [Measurement]()
-    private var activeWatches = Set<Subject>()
+    var activeWatches = Set<Subject>()
     private var sampleInterval = 2.0
     var catalogAt = -Double.infinity
     private var started = false
@@ -75,8 +80,7 @@ struct FocusExit {
     private var verification = IPVerification()
     private(set) var writes = WriteGate()
     var detailWatch: Watch? {
-        guard case .item(let id) = focus else { return nil }
-        return watches.first { $0.id == id && ($0.isGroup || $0.expected != nil) }
+        pageWatch
     }
     var hasGroups: Bool { watches.contains { $0.isGroup || $0.expected != nil } }
     var policy: SamplingPolicy? {
@@ -191,7 +195,7 @@ struct FocusExit {
         let opening = !self.dashboard && dashboard
         self.dashboard = dashboard; self.panel = panel
         if closing || opening { traffic = Traffic(); rate = Pair(); resetInspection() }
-        if closing { persist(time:uptime(),immediate:true); expanded = nil; details = false; adding = false; editing = nil }
+        if closing { navigate(.apps); persist(time:uptime(),immediate:true); expanded = nil; details = false }
         reschedule()
     }
     func settle() { routing.settle(at:uptime()); flowMeter.reset(); traffic.resume() }
@@ -206,7 +210,7 @@ struct FocusExit {
         guard !polling else { return }
         polling = true
         let source = self.source, live = self.live, visible = self.dashboard
-        let needsCatalog = (hasGroups || editing != nil) && uptime()-catalogAt >= 300
+        let needsCatalog = (hasGroups || page != .apps) && uptime()-catalogAt >= 300
         DispatchQueue.global(qos:.utility).async {
             let sample = source()
             let now = uptime(), date = Date()
@@ -248,6 +252,7 @@ struct FocusExit {
         traffic.groupNames = Dictionary(watches.filter(\.isGroup).map { ($0.id.name,$0.title) },uniquingKeysWith:{ _,b in b })
         if dashboard || panel || hasGroups { traffic.sample(sample,time:time,date:date,ports:Set(ports.keys)) }
         else { traffic.online = sample != nil; traffic.now = time }
+        if page.isSearch { freezeCandidates(keepingOrder:true) }
         rate = traffic.current?.total ?? Pair()
         critical = evaluate(flows:flows,time:time,date:date) || critical
         if !dashboard { traffic.history = History(); traffic.closed = []; traffic.apps = [:] }
@@ -255,7 +260,7 @@ struct FocusExit {
         if preview == nil, timeCursor == nil { frozen = nil }
         guard traffic.online else {
             resetInspection()
-            focus = nil
+            if page.target == nil { focus = nil }
             persist(time:time,immediate:critical)
             onChange?()
             return
@@ -289,7 +294,7 @@ struct FocusExit {
         if old != routing.results { onChange?() }
         return routing.incidentChanged || !notices.isEmpty
     }
-    private func scheduleNotice(time: Double) {
+    func scheduleNotice(time: Double) {
         guard started, !sleeping, noticeTimer == nil, let due = routing.nextNoticeTime else { return }
         let timer = Timer(timeInterval:max(0.05,due-time),repeats:false) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -415,7 +420,7 @@ struct FocusExit {
         let allowed = visible ? watches : watches.filter { $0.expected != nil && activeWatches.contains($0.id) }
         return SourcesForProbe(rows:traffic.rows,watches:allowed,focus:visible ? focus : nil,detail:visible ? expanded : nil)
     }
-    private func drain() {
+    func drain() {
         guard timer != nil, traffic.online, live || probe != nil else { return }
         let custom = probe
         guard policy?.probes != nil else { return }
@@ -469,7 +474,7 @@ struct FocusExit {
     func save(immediate: Bool = true, time: Double = uptime()) {
         persist(time:time,immediate:immediate)
     }
-    private func remember(time: Double = uptime()) {
+    func remember(time: Double = uptime()) {
         var changed = false
         for i in watches.indices {
             var watch = watches[i]
@@ -492,9 +497,15 @@ struct FocusExit {
         if changed { save(immediate:false,time:time) }
     }
     func select(_ key: Focus, acknowledge: Bool = false) {
-        guard traffic.online else { return }
+        guard traffic.online || acknowledge else { return }
         resetInspection()
-        focus = focus == key ? nil : key
+        if acknowledge, case .item(let id) = key, contains(id) {
+            navigate(page.target == id ? .apps : .item(id))
+        } else {
+            let next = focus == key ? nil : key
+            navigate(.apps)
+            focus = next
+        }
         drain()
         if acknowledge, case .item(let id) = key, let i = watches.firstIndex(where:{$0.id == id}) {
             watches[i].change = nil
@@ -506,72 +517,56 @@ struct FocusExit {
     }
     func toggleDetails() {
         resetInspection()
-        adding = false
+        navigate(.apps)
         focus = nil
         expand(nil)
         details.toggle()
     }
     func escape() {
-        if editing != nil { editing = nil }
-        else if adding { adding = false }
-        else if details { toggleDetails() }
+        if details { toggleDetails() }
+        else if page != .apps { navigate(page.parent) }
         else if timeCursor != nil || preview != nil { resetInspection() }
         else { focus = nil }
     }
-    func showAdd() { resetInspection(); search = ""; cursor = 0; adding = true }
     func contains(_ id: Subject) -> Bool { watches.contains { $0.id == id } }
-    func add(_ id: Subject) {
-        guard !contains(id), id.host == nil || domain(id.name) == id.name else { return }
-        watches.append(Watch(id:id))
-        adding = false
-        save()
-        drain()
-        remember()
-    }
-    func remove(_ id: Subject) {
-        if focus == .item(id) { focus = nil }
-        if let watch = watches.first(where:{$0.id == id}) { system.withdraw([watch.linkToken]); routing.remove(watch) }
-        watches.removeAll { $0.id == id }
-        save()
-        reschedule()
-        drain()
-    }
     var candidates: [Candidate] {
-        var result = [Candidate]()
-        var seen = Set<Subject>()
-        let q = search.trimmingCharacters(in:.whitespacesAndNewlines)
-        if let exact = domain(q) {
-            let id = Subject.host(exact)
-            seen.insert(id)
-            result.append(Candidate(id:id,node:nodes(id).sorted().first))
-        }
-        for row in traffic.rows+traffic.closed {
+        var firstNode = [Subject:String]()
+        for row in traffic.rows {
             let c = row.connection
-            for id in [Subject.host(c.host),.app(c.process)] {
-                guard (q.isEmpty || id.name.localizedCaseInsensitiveContains(q) || traffic.title(id).localizedCaseInsensitiveContains(q)), seen.insert(id).inserted,
-                      id.host == nil || domain(id.name) != nil else { continue }
-                result.append(Candidate(id:id,node:c.node))
+            for id in [Subject.app(c.process),.host(c.host)] where firstNode[id] == nil { firstNode[id] = c.node }
+            if firstNode[Self.gptID] == nil && Self.gptMembers.contains(where:{ $0.matches(c) || $0.host.map { c.host.hasSuffix("."+$0) } == true }) {
+                firstNode[Self.gptID] = c.node
             }
         }
-        return result.filter { !contains($0.id) } + result.filter { contains($0.id) }
+        return candidateOrder.map { Candidate(id:$0,node:firstNode[$0]) }
     }
-    func move(_ step: Int) { cursor = max(0,min(candidates.count-1,cursor+step)) }
+    func move(_ step: Int) { cursor = max(0,min(candidateOrder.count-1,cursor+step)) }
     func submit() {
         let options = candidates
-        if options.indices.contains(cursor) { add(options[cursor].id) }
+        if options.indices.contains(cursor) { chooseCandidate(options[cursor].id) }
     }
+
 }
 
 extension Monitor {
     func handle(_ event: NSEvent) -> Bool {
-        if event.modifierFlags.contains(.command) { return false }
+        if event.modifierFlags.contains(.command) {
+            if !details && event.charactersIgnoringModifiers == "n" { showAdd(); return true }
+            return false
+        }
         if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
         if event.keyCode == 53 { escape(); return true }
-        if !adding && !details && (event.keyCode == 123 || event.keyCode == 124) {
+        if !page.isSearch, (event.window?.firstResponder as? NSTextView)?.isEditable == true { return false }
+        if case .item(let id) = page, !details, [36,76].contains(event.keyCode) {
+            if let watch = pageWatch, watch.expected == nil && !currentExits(watch).isEmpty { useCurrent(id) }
+            else { navigate(.baseline(id)) }
+            return true
+        }
+        if !page.isSearch && !details && (event.keyCode == 123 || event.keyCode == 124) {
             stepTime(event.keyCode == 123 ? -1 : 1)
             return true
         }
-        guard adding else { return false }
+        guard page.isSearch else { return false }
         switch event.keyCode {
         case 125: move(1)
         case 126: move(-1)

@@ -83,6 +83,12 @@ struct Watch: Codable, Identifiable {
     var reminders: Bool?
     var mutedUntil: Date?
     var route: SavedRoute?
+    // Optional so the 3.1 file remains readable in both directions. Old
+    // notification and widget URLs survive conversion from a single to a group.
+    var previousTokens: [String]?
+    var instanceToken: String?
+    var tokens: [String] { [linkToken]+(previousTokens ?? []) }
+    func accepts(_ token: String) -> Bool { linkToken == token || previousTokens?.contains(token) == true }
     var isGroup: Bool { if case .group = id { return true }; return false }
     var title: String { groupName ?? id.host ?? AppDisplay.name(id.name,path:nil) }
     func matches(_ c: Connection) -> Bool {
@@ -93,6 +99,7 @@ struct Watch: Codable, Identifiable {
         }
     }
     var linkToken: String {
+        if let instanceToken { return instanceToken }
         let key = (isGroup ? "group:" : id.host == nil ? "app:" : "host:")+id.name
         return SHA256.hash(data:Data(key.utf8)).prefix(16).map { String(format:"%02x",$0) }.joined()
     }

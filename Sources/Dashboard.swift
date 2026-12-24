@@ -35,7 +35,7 @@ struct Dashboard: View {
         GeometryReader { geo in
             let l = Layout(width:geo.size.width,height:geo.size.height)
             ZStack(alignment:.topLeading) {
-                Ink.bg.onTapGesture { model.focus = nil }
+                Ink.bg.onTapGesture { model.navigate(.apps) }
                 if model.details { Details(model:model) }
                 else {
                     overview(l)
@@ -48,18 +48,9 @@ struct Dashboard: View {
                 .accessibilityLabel(model.details ? "返回看板" : "连接明细")
                 .help(model.details ? "返回看板 (Esc)" : "连接明细")
                 .position(x:l.width-41,y:26)
-                if let watch = model.editing {
-                    Color.black.opacity(0.35).contentShape(Rectangle()).onTapGesture { model.editing = nil }
-                    GroupEditor(model:model,watch:watch,maxHeight:l.height-64)
-                        .position(x:min(l.width-196,max(196,l.width*0.333)),y:l.height/2)
-                }
-                if model.adding {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { model.adding = false }
-                    AddWatch(model:model).offset(x:l.addOrigin.x,y:l.addOrigin.y)
-                }
+
             }
             .frame(width:l.width,height:l.height,alignment:.topLeading)
-            .animation(Motion.transition(reduced:reduce),value:model.focus)
         }
         .clipped()
         .buttonStyle(.plain).preferredColorScheme(.dark).tint(Ink.purple)
@@ -78,7 +69,7 @@ struct Dashboard: View {
         let titleWidth = l.span-rowWidth-20
         return ZStack(alignment:.topLeading) {
             Chart(layout:l,traffic:t,focus:focus ?? model.preview,selectedTime:model.timeCursor)
-                .onTapGesture { model.focus = nil; model.resetInspection() }
+                .onTapGesture { model.navigate(.apps); model.resetInspection() }
             if t.online {
                 HStack(spacing:7) {
                     Circle().fill(.white).frame(width:7,height:7)
@@ -135,7 +126,7 @@ struct Dashboard: View {
                     }
                 }
             }.animation(Motion.transition(reduced:reduce || model.timeCursor != nil),value:speed.down)
-                .onTapGesture { model.focus = nil; model.resetInspection() }
+                .onTapGesture { model.navigate(.apps); model.resetInspection() }
         }
     }
 
@@ -171,7 +162,7 @@ struct Dashboard: View {
                     Text(title).face(13.5,.semibold,Ink.main).help(title)
                     if let watch = model.detailWatch {
                         if wrong != nil { Text("走错").face(10,.medium,Ink.amber).measureColumn("node:"+name+":wrong") }
-                        else if case .node(let expected) = watch.expected, group.names.contains(expected) { Text("应走").face(10).measureColumn("node:"+name+":expected") }
+                        else if case .node(let expected) = watch.expected, group.names.contains(expected) { Text("基准").face(10).measureColumn("node:"+name+":expected") }
                     }
                 }.frame(height:20)
                 if online && active {
@@ -210,11 +201,16 @@ struct Dashboard: View {
     }
 }
 
+private struct WatchReveal: ViewModifier {
+    let height: CGFloat
+    func body(content: Content) -> some View { content.frame(height:height,alignment:.top).clipped() }
+}
+
 struct Lower: View {
+    @Environment(\.accessibilityReduceMotion) private var reduce
     @ObservedObject var model: Monitor
     let layout: Layout
     var body: some View {
-        let top = Array(model.traffic.apps.sorted { $0.value.total > $1.value.total }.prefix(5))
         HStack(spacing:0) {
             VStack(spacing:0) {
                 HStack {
@@ -222,52 +218,52 @@ struct Lower: View {
                     if model.saveFailed { Text("未能保存数据") }
                     Spacer()
                     Button { model.showAdd() } label: {
-                        Image(systemName:"plus").font(.system(size:14)).foregroundColor(Ink.sub).frame(width:20,height:20)
-                    }.help("添加关注").accessibilityLabel("添加关注")
+                        ZStack {
+                            Image(systemName:reduce && model.page == .add ? "xmark" : "plus")
+                                .rotationEffect(.degrees(!reduce && model.page == .add ? 45 : 0))
+                                .contentTransition(.opacity)
+                        }.animation(.easeInOut(duration:0.32),value:model.page == .add)
+                            .font(.system(size:14)).foregroundColor(Ink.sub).frame(width:20,height:20)
+                    }.help(model.page == .add ? "关闭添加" : "添加关注").accessibilityLabel(model.page == .add ? "关闭添加" : "添加关注").measureColumn("action:add")
                 }.face(12,.regular,Ink.weak).padding(.horizontal,12).frame(height:20).padding(.bottom,8)
-                if model.watches.isEmpty {
+                if model.watches.isEmpty && model.removal == nil {
                     Button("添加域名或应用") { model.showAdd() }.face(14)
                         .padding(.leading,12).frame(maxWidth:.infinity,alignment:.leading).frame(height:34)
                 } else {
-                    ScrollView {
-                        VStack(spacing:0) {
-                            ForEach(model.watches) { watch in watchRow(watch) }
-                        }
-                    }.scrollIndicators(.never).padding(.bottom,16)
-                }
-                Spacer(minLength:0)
-            }.padding(.horizontal,20).padding(.top,16).frame(width:(layout.width-1)/2)
-            Rectangle().fill(Ink.line).frame(width:1)
-            Group {
-                if let watch = model.detailWatch { GroupDetails(model:model,watch:watch) }
-                else { VStack(alignment:.leading,spacing:0) {
-                Text("应用").face(12,.regular,Ink.weak).padding(.leading,12).frame(height:20).padding(.bottom,8)
-                ForEach(top,id:\.key) { app,usage in
-                    let key = Focus.item(.app(app))
-                    let path = model.traffic.icons[app]
-                    let title = model.traffic.displayName(app)
-                    Button { model.select(key) } label: {
-                        HStack(spacing:12) {
-                            AppIcon(name:title,path:path).padding(.horizontal,2)
-                            Text(title).face(14,.semibold,Ink.main).frame(width:layout.appNameWidth,alignment:.leading).help(title)
-                            GeometryReader { g in
-                                let scale = Double(g.size.width)/max(1,top.first?.value.total ?? 1)
-                                HStack(spacing:2) {
-                                    if usage.proxy > 0 {
-                                        Capsule().fill(Ink.purple).frame(width:max(0,usage.proxy*scale-(usage.local > 0 ? 2 : 0)))
-                                    }
-                                    if usage.local > 0 { Capsule().fill(Ink.bar).frame(width:usage.local*scale) }
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(spacing:0) {
+                                ForEach(Array(model.watches.enumerated()),id:\.element.id) { index,watch in
+                                    if let removed = model.removal, removed.index == index { undoRow(removed) }
+                                    watchRow(watch).measureColumn("watch:"+watch.linkToken).id(watch.id)
+                                        .transition(reduce ? .opacity : .asymmetric(
+                                            insertion:.modifier(active:WatchReveal(height:0),identity:WatchReveal(height:34)).combined(with:.opacity),
+                                            removal:.opacity))
                                 }
-                            }.frame(height:4)
-                            Text(volume(usage.total)).face().minimumScaleFactor(0.85).frame(width:62,alignment:.trailing)
-                        }.padding(.horizontal,12).frame(height:34).contentShape(Rectangle())
-                    }.help(title).accessibilityLabel(title+" "+volume(usage.total)).modifier(Highlight(model:model,key:key))
+                                if let removed = model.removal, removed.index >= model.watches.count { undoRow(removed) }
+                            }
+                        }.scrollIndicators(.never).padding(.bottom,16)
+                            .onChange(of:model.page.target) {
+                                if let id = model.page.target { proxy.scrollTo(id) }
+                            }
+                    }
                 }
                 Spacer(minLength:0)
-            }.padding(.horizontal,20).padding(.top,16) }
-            }.frame(width:(layout.width-1)/2,alignment:.leading)
-        }.overlay(alignment:.top) { Rectangle().fill(Ink.line).frame(height:1) }
-            .contentShape(Rectangle()).onTapGesture { model.focus = nil }
+            }.animation(reduce ? .easeOut(duration:0.24) : .spring(duration:0.42,bounce:0.13),value:model.watches.map(\.id))
+                .padding(.horizontal,20).padding(.top,16).frame(width:(layout.width-1)/2)
+            Rectangle().fill(Ink.line).frame(width:1)
+            WatchPane(model:model).frame(width:(layout.width-1)/2,alignment:.leading)
+
+        }.background(Ink.bg.onTapGesture { model.navigate(.apps) })
+            .overlay(alignment:.top) { Rectangle().fill(Ink.line).frame(height:1) }
+
+    }
+    private func undoRow(_ removed: RemovedWatch) -> some View {
+        HStack(spacing:8) {
+            Text("已取消关注 "+removed.watch.title).face(12).truncationMode(.tail)
+            Spacer(minLength:0)
+            Button("撤销") { model.undoRemoval() }.face(12,.medium,Ink.purple)
+        }.padding(.horizontal,12).frame(height:34).accessibilityElement(children:.contain)
     }
     func watchRow(_ watch: Watch) -> some View {
         let id = watch.id
@@ -278,16 +274,17 @@ struct Lower: View {
                 if watch.isGroup { GroupGlyph().foregroundStyle(Ink.sub).frame(width:18,height:18).measureColumn("groupGlyph").frame(width:22,height:22) }
                 else if id.host != nil { Flag(code:"").frame(width:22).help(title) }
                 else { AppIcon(name:title,path:model.traffic.icons[id.name]) }
-                Text(title).face(14,.semibold,Ink.main).frame(maxWidth:.infinity,alignment:.leading).help(title)
+                Text(title).face(14,.semibold,Ink.main).frame(minWidth:60,maxWidth:.infinity,alignment:.leading)
+                    .measureColumn(watch.linkToken+":name").help(title)
                 if watch.expected != nil, let result = model.routing.results[id] {
-                    RouteBadge(watch:watch,result:result,compact:layout.width < 900).frame(maxWidth:layout.width < 900 ? 216 : 300,alignment:.trailing).layoutPriority(1).opacity(result.dim ? 0.48 : 1)
+                    RouteBadge(watch:watch,result:result,compact:layout.width < 900)
+                        .layoutPriority(1).opacity(result.dim ? 0.48 : 1)
                 } else {
-                    ExitLabel(results:results,previous:watch.change,columnKey:watch.linkToken).fixedSize(horizontal:true,vertical:false)
+                    ExitLabel(results:results,previous:watch.change,columnKey:watch.linkToken).layoutPriority(1)
                         .opacity(model.nodes(id).isEmpty && !results.contains(.pending) ? 0.48 : 1)
                 }
             }.padding(.horizontal,12).frame(height:34).contentShape(Rectangle())
-        }.modifier(Highlight(model:model,key:.item(id))).contextMenu {
-            Button("编辑") { model.edit(watch) }
+        }.modifier(Highlight(model:model,key:.item(id),watchRow:true)).contextMenu {
             Button("重新检测") { model.recheck(id) }
             Button("取消关注") { model.remove(id) }
         }
@@ -297,9 +294,11 @@ struct Lower: View {
 struct Highlight: ViewModifier {
     @ObservedObject var model: Monitor
     let key: Focus
+    var watchRow = false
     func body(content: Content) -> some View {
-        content.background(model.focus == key ? .white.opacity(0.06) : .clear,in:RoundedRectangle(cornerRadius:7))
-            .opacity(model.traffic.online && (model.focus == nil || model.focus == key) ? 1 : 0.3)
+        let keepVisible = watchRow && model.page.target != nil
+        return content.background(model.focus == key ? .white.opacity(0.06) : .clear,in:RoundedRectangle(cornerRadius:7))
+            .opacity(model.traffic.online && (keepVisible || model.focus == nil || model.focus == key) ? 1 : 0.3)
     }
 }
 
@@ -313,6 +312,11 @@ struct ExitLabel: View {
         let known = results.filter { $0.location != nil || $0 == .local }
         let current = known.first?.location
         let multi = results.count > 1 && !known.isEmpty
+        let codes: [String?] = results.prefix(3).reduce(into:[]) { codes,exit in
+            if exit == .local { codes.append(direct) }
+            else if let code = exit.location?.region.nonempty { codes.append(code) }
+            else if multi && exit.location == nil { codes.append(nil) }
+        }
         let missing = results.contains(.pending) ? "检测中…" : results.first?.label ?? "—"
         let label = multi ? "\(results.count) 个出口" : known.first?.label ?? missing
         let help = results.map(\.help).joined(separator:"\n") +
@@ -323,19 +327,10 @@ struct ExitLabel: View {
                    !next.isEmpty, previous.region != next {
                     Flag(code:previous.region,size:16)
                     Image(systemName:"arrow.right").face(13,.medium,amber)
-                } else { Text("IP 已更换").face(13,.medium,amber) }
+                } else { Text("IP 已更换").face(13,.medium,amber).minimumScaleFactor(0.7) }
             }
-            HStack(spacing:-5) {
-                ForEach(Array(results.prefix(3).enumerated()),id:\.offset) { _,exit in
-                    if exit == .local { Flag(code:direct,size:16) }
-                    else if let code = exit.location?.region.nonempty {
-                        Flag(code:code,size:16).background(Circle().fill(Ink.bg).padding(-1))
-                    } else if multi && exit.location == nil {
-                        Image(systemName:"questionmark.circle.fill").face(16).background(Ink.bg,in:Circle())
-                    }
-                }
-            }
-            .frame(width:aligned ? 32 : nil,alignment:.trailing).measureColumn(columnKey+":flag")
+            ExitIcons(codes:codes,overlap:5,columnKey:columnKey,outlined:true)
+                .frame(minWidth:aligned ? 16 : nil,alignment:.trailing).measureColumn(columnKey+":flag")
             let color = (previous != nil && !known.isEmpty) || !aligned ? Ink.main : Ink.sub
             if aligned {
                 AddressText(text:label,color:color).measureColumn(columnKey+":ip")
@@ -363,7 +358,7 @@ struct ExitLabel: View {
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with:event)
         let model = rootView.model
-        guard !model.details, !model.adding, model.editing == nil, model.traffic.online else { return }
+        guard !model.details, !model.page.isSearch, model.traffic.online else { return }
         let xy = convert(event.locationInWindow,from:nil)
         let l = Layout(width:bounds.width,height:bounds.height)
         let x = Double(xy.x), y = Double(isFlipped ? xy.y : bounds.height-xy.y)

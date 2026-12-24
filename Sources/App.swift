@@ -179,10 +179,9 @@ import Network
         }
         backgroundRefresh = false
         if monitor.details { monitor.toggleDetails() }
-        monitor.adding = false
-        monitor.editing = nil
         monitor.resetInspection()
-        monitor.focus = target.focus(in:monitor.watches)
+        if let focus = target.focus(in:monitor.watches), case .item(let id) = focus { monitor.navigate(.item(id)) }
+        else { monitor.navigate(.apps) }
         show()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -365,8 +364,8 @@ import Network
     #if INTERACTION
     func statusFixture(wrong: Bool, online: Bool) {
         monitor.traffic.online = online
-        let watch = Watch(id:.group("status-test"),groupName:"测试组",members:[.host("status.example")],expected:.node("测试应走"))
-        let flow = Connection(id:"status-test",metadata:.init(host:"status.example",process:"Fixture"),download:1,upload:0,chains:[wrong ? "测试走错" : "测试应走"])
+        let watch = Watch(id:.group("status-test"),groupName:"测试组",members:[.host("status.example")],expected:.node("测试基准"))
+        let flow = Connection(id:"status-test",metadata:.init(host:"status.example",process:"Fixture"),download:1,upload:0,chains:[wrong ? "测试走错" : "测试基准"])
         monitor.watches = [watch]
         monitor.routing.update(watches:[watch],flows:[flow],online:online,nodes:nil,measurements:[],time:0,date:Date(),calendar:.current)
         if status == nil { installStatus(); status?.isVisible = true }
@@ -405,7 +404,7 @@ import Network
     @objc private func clearData() {
         let alert = NSAlert()
         alert.messageText = "清除本地数据"
-        alert.informativeText = "清除使用记录会保留组和应走；全部清除会一并删除关注项和组。"
+        alert.informativeText = "清除使用记录会保留组和基准；全部清除会一并删除关注项和组。"
         alert.addButton(withTitle:"取消"); alert.addButton(withTitle:"清除使用记录"); alert.addButton(withTitle:"全部清除")
         let answer = alert.runModal()
         if answer == .alertSecondButtonReturn || answer == .alertThirdButtonReturn {

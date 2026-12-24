@@ -58,14 +58,14 @@ struct PulsePanel: View {
             Rectangle().fill(Ink.line).frame(height:1)
             ForEach(model.watches.filter { $0.expected != nil }) { watch in
                 Button {
-                    model.focus = .item(watch.id); open()
+                    model.navigate(.item(watch.id)); open()
                 } label: {
                     HStack(spacing:10) {
                         if watch.isGroup { GroupGlyph().foregroundStyle(Ink.sub).frame(width:18,height:18) }
                         else { Image(systemName:watch.id.host == nil ? "app" : "globe").foregroundStyle(Ink.sub) }
                         VStack(alignment:.leading,spacing:4) {
                             Text(watch.isGroup ? watch.title : model.traffic.title(watch.id)).face(14,.semibold,Ink.main)
-                            if model.routing.results[watch.id]?.status == .wrong { Text("应走 "+(watch.expected?.label ?? "")).face(11) }
+                            if model.routing.results[watch.id]?.status == .wrong { Text("基准 "+(watch.expected?.label ?? "")).face(11) }
                         }
                         Spacer(minLength:0)
                         if let result = model.routing.results[watch.id], let actual = result.wrong.first ?? result.actual.first {

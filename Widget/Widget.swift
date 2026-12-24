@@ -6,12 +6,13 @@ private struct Entry: TimelineEntry {
     let date = Date()
     let data: Activity
     var preview = false
+    var placeholder = false
 }
 
 private struct Provider: TimelineProvider {
-    func placeholder(in context: Context) -> Entry { Entry(data:.demo,preview:true) }
+    func placeholder(in context: Context) -> Entry { Entry(data:.unavailable,placeholder:true) }
     func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
-        if context.isPreview { completion(placeholder(in:context)); return }
+        if context.isPreview { completion(Entry(data:.demo,preview:true)); return }
         sample(completion)
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
@@ -40,7 +41,7 @@ private struct Face: View {
     let entry: Entry
     var body: some View {
         Card(data:entry.data,family:family == .systemLarge ? .large : family == .systemMedium ? .medium : .small,
-             mono:mode != .fullColor,preview:entry.preview)
+             mono:mode != .fullColor,preview:entry.preview,placeholder:entry.placeholder)
         .containerBackground(for:.widget) { Color(hex:0x0F1013) }
         .widgetURL(Destination.dashboard.url)
     }

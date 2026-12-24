@@ -84,6 +84,13 @@ import UserNotifications
             }
         }
     }
+    func openNotificationSettings() {
+        guard effects else { return }
+        if let url = URL(string:"x-apple.systempreferences:com.apple.Notifications-Settings.extension?cn.arbin.ClashPulse") { NSWorkspace.shared.open(url) }
+    }
+    #if INTERACTION
+    func fixture(permission: NoticePermission, login: Bool) { self.permission = permission; loginEnabled = login }
+    #endif
     func send(_ notices: [RouteNotice]) {
         guard !notices.isEmpty, store != nil, effects else { return }
         let center = UNUserNotificationCenter.current()
@@ -152,20 +159,20 @@ struct NoticeText {
         if notices.count > 1 {
             let allWrong = notices.allSatisfy { $0.result.status == .wrong }
             title = "\(notices.count) 组"+(allWrong ? "走错出口" : "出口需要确认")
-            body = notices.map(\.name).joined(separator:"、")+(allWrong ? " 都没走应走的出口" : " 的出口状态需要确认")
+            body = notices.map(\.name).joined(separator:"、")+(allWrong ? " 的出口均与基准不符" : " 的出口状态需要确认")
         } else if first.result.status == .missing {
-            title = first.name+" 应走的节点已不存在"
-            body = "请打开设置重新选择节点。"
+            title = first.name+" 基准节点已不存在"
+            body = "请打开看板重新选择基准节点。"
         } else if first.result.status == .unverified {
             title = first.name+" 出口未核实"
             body = "节点已变化，暂时测不到出口 IP。"
         } else if first.result.wrong.contains(where:{$0.node == direct}) {
             title = first.name+" 没走代理"
-            body = "应走 \(first.expected.label)，现在是直连，用的是本机网络"
+            body = "基准 \(first.expected.label)，现在是直连，用的是本机网络"
         } else {
             title = first.name+" 走错出口"
             let actual = first.result.wrong.first
-            body = "应走 \(first.expected.label)，现在走 \(actual?.node ?? "不确定")" +
+            body = "基准 \(first.expected.label)，现在走 \(actual?.node ?? "不确定")" +
                 (actual?.location.map { "\n出口 IP "+$0.ip } ?? "")
         }
     }

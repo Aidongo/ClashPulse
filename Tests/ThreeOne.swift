@@ -64,7 +64,7 @@ import SwiftUI
             point.date = date.addingTimeInterval(point.time-300)
             model.traffic.history.points[i] = point
         }
-        if ["wrong","same-country","multiple","missing"].contains(state) { model.focus = .item(id) }
+        if ["wrong","same-country","multiple","missing"].contains(state) { model.navigate(.item(id)) }
         if state == "settings" {
             var usage = NodeUsage()
             let start = Calendar.current.startOfDay(for:date).addingTimeInterval(-86400)
@@ -72,7 +72,7 @@ import SwiftUI
                 usage.record(nodes:[i < 8 ? us : Demo.japan],at:start.addingTimeInterval(Double(i < 60 ? i*60 : 86400+(i-60)*60)),calendar:.current)
             }
             model.routing.records.usage[group.linkToken] = usage
-            model.editing = group
+            model.navigate(.baseline(group.id))
         }
         model.rate = model.traffic.current?.total ?? Pair()
         return model
@@ -198,23 +198,25 @@ extension Interaction {
             }
             if state == "settings" {
                 let bitmap = NSBitmapImageRep(data:try Data(contentsOf:folder.appendingPathComponent(filename+".png")))!
-                var panel = 0, controls = 0
-                var pixel = [Int](repeating:0,count:bitmap.samplesPerPixel)
-                for y in stride(from:0,to:bitmap.pixelsHigh,by:4) {
-                    for x in stride(from:0,to:bitmap.pixelsWide,by:4) {
-                        bitmap.getPixel(&pixel,atX:x,y:y)
-                        let r = pixel[0], g = pixel[1], b = pixel[2]
-                        if abs(r-26) < 2 && abs(g-28) < 2 && abs(b-32) < 2 { panel += 1 }
-                        if abs(r-125) < 3 && abs(g-135) < 3 && abs(b-242) < 3 { controls += 1 }
+                // Check the selected control inside the new pane. A modal or
+                // dimmer would also alter the first quarter of the dashboard.
+                let x = sheet ? 50 : 0, y = sheet ? 55 : 0
+                var ink = 0, selected = 0
+                let split = Int(Layout(width:width,height:height).split)
+                for row in ((y+split)*2)..<((y+Int(height)-10)*2) {
+                    for col in ((x+Int(width/2))*2)..<((x+Int(width))*2) {
+                        guard let c = bitmap.colorAt(x:col,y:row)?.usingColorSpace(.deviceRGB) else { continue }
+                        if c.redComponent > 0.4 { ink += 1 }
+                        if c.blueComponent > 0.65 && c.blueComponent-c.redComponent > 0.24 { selected += 1 }
                     }
                 }
-                check(panel > 10000 && controls > 200,"settings panel and completion button actually rendered at \(Int(width))")
-                print("PASS settings panel pixels",Int(width),panel,"controls",controls)
+                check(ink > 500 && selected > 10 && model.page == .baseline(Demo31.id),"inline settings content and selected checkmark actually rendered at \(Int(width))")
+                print("PASS inline settings rendered",Int(width),ink,"checkmark",selected)
             }
         }
         try dashboard("home","3.1-01-首页","今日流量与组",sheet:true)
         try dashboard("wrong","3.1-02-走错出口","点选走错的 GPT 组",sheet:true)
-        try dashboard("settings","3.1-03-设置组","成员、应走和常用推荐",sheet:true)
+        try dashboard("settings","3.1-03-设置组","基准与常用推荐",sheet:true)
         try png(Gallery(),"3.1-05-桌面组件",size:CGSize(width:900,height:880))
         index.append("| [3.1-05-桌面组件](3.1-05-桌面组件.png) | 1800 × 1760 | 组置顶、大小组件、单色与断线 |")
         for state in ["same","wrong","ip-change","unverified","idle","unavailable","same-country","multiple","missing"] {
@@ -288,6 +290,7 @@ extension Interaction {
         let item = NSStatusBar.system.statusItem(withLength:28)
         defer { NSStatusBar.system.removeStatusItem(item) }
         let button = item.button!
+        button.toolTip = "Clash Pulse 测试"
         var report = [String]()
         for dark in [false,true] {
             button.appearance = NSAppearance(named:dark ? .darkAqua : .aqua)
@@ -353,14 +356,14 @@ extension Interaction {
         var widgetRequests = 0
         model.refreshWidgets = { widgetRequests += 1 }
         var draft = Watch(id:.group("editable"),groupName:"编辑组",members:[.host("example.com")])
-        model.apply(draft); check(model.watches.count == 2 && widgetRequests > 0,"create group refreshes widget without icon severity change")
-        draft.expected = .ip("not an ip"); model.apply(draft)
-        check(model.watches[1].expected == nil && !model.editorError.isEmpty,"invalid IP cannot save")
-        draft.expected = .ip("2001:0db8:0:0::1"); model.apply(draft)
+        model.update(draft); check(model.watches.count == 2 && widgetRequests > 0,"create group refreshes widget without icon severity change")
+        draft.expected = .ip("not an ip"); model.update(draft)
+        check(model.watches[1].expected == nil && !model.inputError.isEmpty,"invalid IP cannot save")
+        draft.expected = .ip("2001:0db8:0:0::1"); model.update(draft)
         check(model.watches[1].expected == .ip("2001:db8::1"),"canonical IPv6 save")
-        draft.expected = .node(Demo.japan); model.apply(draft)
+        draft.expected = .node(Demo.japan); model.update(draft)
         check(model.watches[1].expected == .node(Demo.japan),"change baseline")
-        draft.expected = nil; model.apply(draft)
+        draft.expected = nil; model.update(draft)
         check(model.watches[1].expected == nil && model.system.preferences.login,"cancel baseline preserves login choice")
         let saved = file.load()
         check(saved.count == 2 && saved[0].change == Demo.sg && saved[1].members == [.host("example.com")],"new format round trip")
@@ -496,9 +499,9 @@ extension Interaction {
             let fixture = Demo31.model(state)
             check(fixture.routing.results[Demo31.id]?.actual.count == 2 && fixture.watches[0].members?.count == 3,"A19 default fixture really has two exits and three members")
             let f = frames(Dashboard(model:fixture),size:CGSize(width:1140,height:740))
-            let last = f["memberRow:files.example"]!, viewport = f["details:viewport"]!
+            let last = f["details:members"]!, viewport = f["details:viewport"]!
             print("A19 default common geometry",state,last,viewport)
-            check(last.minY >= viewport.minY && last.maxY <= 724.5 && last.height == 28,"A19 default1140x740 two exits three members fully visible with bottom16")
+            check(last.minY >= viewport.minY && last.maxY <= 724.5 && last.height == 34,"A19 default1140x740 two exits three members fully visible with bottom16")
             check(abs(viewport.maxY-740)<0.5 && f["details:fade"] == nil,"A19 fitted details have full viewport and no fade")
             print("PASS A19 default fit",state,"member",last,"bottom gap",740-last.maxY,"no fade")
             evidence.append("default 1140x740 \(state): 2 exits/3 members, last row \(last.minY)...\(last.maxY), bottom gap \(740-last.maxY), no fade")
@@ -545,22 +548,24 @@ extension Interaction {
             evidence.append("overflow \(Int(width))x\(Int(height)): content bottom \(initial["details:content"]!.maxY), viewport bottom \(initialViewport.maxY), fade \(fade.minY)...\(fade.maxY)")
             let f = frames(Dashboard(model:fixture),size:CGSize(width:width,height:height),scrollTo:target,capture:"3.1-A19-滚动底部-"+String(Int(width)))
             for field in ["flag","node","ip"] {
-                let rects = ["expected","actual-0","actual-1","actual-2"].compactMap { f["details:"+$0+":"+field] }
-                check(rects.count == 4 && rects.allSatisfy { abs($0.minX-rects[0].minX)<0.5 && abs($0.maxX-rects[0].maxX)<0.5 },"A19 detail "+field+" column")
+                let rects = ["actual-0","actual-1","actual-2"].compactMap { f["details:"+$0+":"+field] }
+                check(rects.count == 3 && rects.allSatisfy { abs($0.minX-rects[0].minX)<0.5 && abs($0.maxX-rects[0].maxX)<0.5 },"A19 detail "+field+" column")
             }
-            let last = f["memberRow:extra-two.example"]!, viewport = f["details:viewport"]!
-            print("A19 scroll geometry",Int(width),last,viewport,f["details:content"]!)
-            check(last.maxY <= height-15.5 && last.maxY <= viewport.maxY && abs(viewport.maxY-height)<0.5 && last.minY >= viewport.minY,"A19 last member scrolls above 16pt bottom inset")
+            check(abs(f["details:expected:flag"]!.minX-f["details:actual-0:flag"]!.minX)<0.5 &&
+                  abs(f["details:expected:value"]!.minX-f["details:actual-0:node"]!.minX)<0.5,"A19 baseline starts in flag and node columns")
+            let last = f["details:members"]!, viewport = f["details:viewport"]!
+            check(last.maxY <= height-15.5 && last.maxY <= viewport.maxY && abs(viewport.maxY-height)<0.5 && last.minY >= viewport.minY,"A19 last row scrolls above 16pt bottom inset")
             check(f["details:fade"] == nil,"A19 fade disappears at scroll end")
-            let memberNames = ["chat.example","Terminal","files.example","extra-one.example","extra-two.example"].compactMap { f["member:"+$0] }
-            check(memberNames.count == 5 && memberNames.allSatisfy { abs($0.minX-memberNames[0].minX)<0.5 },"A19 detail member names aligned")
-            check(abs(f["details:edit"]!.minX-f["details:mute"]!.maxX-16)<0.5,"A19 actions separated16")
-            evidence.append("details \(Int(width)): 4 aligned flag/node/address rows; member bottom \(last.maxY), viewport bottom \(viewport.maxY), actions gap16; fade24 before scroll and absent at end")
-            fixture.editing = fixture.watches[0]
-            let edit = frames(Dashboard(model:fixture),size:CGSize(width:width,height:640))
-            let names = ["chat.example","Terminal","files.example"].compactMap { edit["editor:"+$0] }
-            check(names.count == 3 && names.allSatisfy { abs($0.minX-names[0].minX)<0.5 },"A19 editor member names aligned")
-            evidence.append("editor \(Int(width)): member text x \(names[0].minX), max error <0.5pt")
+            let gap = f["details:toggle"]!.minX-f["details:mute"]!.maxX
+            check(abs(gap-(width == 720 ? 6 : 12))<0.5,"A19 mute and toggle spacing")
+            evidence.append("details \(Int(width)): 3 actual exits and baseline aligned, bottom \(last.maxY), viewport \(viewport.maxY), mute gap \(gap), fade24 before scroll only")
+            fixture.navigate(.members(fixture.watches[0].id))
+            let edit = frames(Dashboard(model:fixture),size:CGSize(width:width,height:640),scrollTo:"members-bottom-"+fixture.watches[0].linkToken)
+            let names = ["chat.example","Terminal","files.example","extra-one.example","extra-two.example"].compactMap { edit["member:"+$0] }
+            check(names.count == 5 && names.allSatisfy { abs($0.minX-names[0].minX)<0.5 },"A19 all member names aligned")
+            let bottom = edit["memberRow:extra-two.example"]!
+            check(bottom.maxY <= 624.5 && bottom.minY >= edit["members:viewport"]!.minY,"A19 fifth member visible with bottom inset")
+            evidence.append("members \(Int(width)): text x \(names[0].minX), max error <0.5pt")
         }
         try evidence.joined(separator:"\n").write(to:URL(fileURLWithPath:".build/acceptance/列对齐断言.txt"),atomically:true,encoding:.utf8)
         print("PASS A19 actual coordinates default2exits3members fit, overflow3exits5members fade24/end16, 1140/720 columns and member icons")

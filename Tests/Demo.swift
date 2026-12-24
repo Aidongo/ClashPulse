@@ -207,6 +207,7 @@ import SwiftUI
         }
         t.activeNodes = Set(t.order)
         model.traffic = t
+        if model.page.isSearch { model.freezeCandidates() }
         if state == "hover" { model.inspect(t.history.points[96].time) }
         if state == "edge-left" { model.inspect(t.history.points[0].time) }
         if state == "edge-right" { model.inspect(t.history.points[149].time) }

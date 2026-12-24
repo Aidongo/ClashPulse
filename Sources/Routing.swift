@@ -210,6 +210,13 @@ struct ReminderState {
 }
 
 struct RouteMonitor {
+    struct Archive {
+        var result: RouteResult?
+        var state: ReminderState?
+        var queued: (Double,RouteNotice)?
+        var usage: NodeUsage?
+        var recent: WrongRecord?
+    }
     private(set) var results = [Subject:RouteResult]()
     private var states = [Subject:ReminderState]()
     private var queued = [Subject:(Double,RouteNotice)]()
@@ -218,6 +225,23 @@ struct RouteMonitor {
     var graceUntil = -Double.infinity
     private(set) var incidentChanged = false
     var nextNoticeTime: Double? { queued.values.map { $0.0+10 }.min() }
+
+    func archive(_ watch: Watch) -> Archive {
+        Archive(result:results[watch.id],state:states[watch.id],queued:queued[watch.id],
+                usage:records.usage[watch.linkToken],recent:records.recent[watch.linkToken])
+    }
+    mutating func restore(_ archive: Archive, to watch: Watch) {
+        results[watch.id] = archive.result; states[watch.id] = archive.state
+        if let (time,notice) = archive.queued {
+            queued[watch.id] = (time,RouteNotice(id:watch.id,token:watch.linkToken,name:watch.title,expected:notice.expected,result:notice.result))
+        }
+        records.usage[watch.linkToken] = archive.usage; records.recent[watch.linkToken] = archive.recent
+    }
+    mutating func migrate(_ old: Watch, to watch: Watch) {
+        let saved = archive(old)
+        remove(old); restore(saved,to:watch)
+        withdrawn = withdrawn.filter { $0 != old.linkToken }
+    }
 
     mutating func settle(at time: Double) {
         graceUntil = time+30
@@ -284,7 +308,7 @@ struct RouteMonitor {
                 records.recent[watch.linkToken]?.activeNotified = false
                 records.recent[watch.linkToken]?.correctSince = nil
                 incidentChanged = true
-                if recovered { withdrawn.append(watch.linkToken) }
+                if recovered { withdrawn.append(contentsOf:watch.tokens) }
             }
             if !actual.isEmpty { state.lastActivity = date }
             if result.dim {

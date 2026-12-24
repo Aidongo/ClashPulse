@@ -280,7 +280,7 @@ struct Delay: Decodable { let delay: Int }
 
 extension Destination {
     func focus(in watches: [Watch]) -> Focus? {
-        guard case .watch(let token) = self, let watch = watches.first(where:{ $0.linkToken == token }) else { return nil }
+        guard case .watch(let token) = self, let watch = watches.first(where:{ $0.accepts(token) }) else { return nil }
         return .item(watch.id)
     }
 }

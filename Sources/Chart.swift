@@ -25,8 +25,6 @@ struct Layout {
     func countWidth(_ count: Int) -> Double {
         rowWidth(count)-Double(count-1)*(126+gap(count))
     }
-    var appNameWidth: Double { min(104,104*width/960) }
-    var addOrigin: CGPoint { CGPoint(x:max(32,width/2-338),y:min(split+44,height-236)) }
 }
 
 struct Chart: View {

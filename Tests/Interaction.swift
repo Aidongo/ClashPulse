@@ -135,6 +135,8 @@ struct FlagGallery: View {
         }
     }
     static func main() throws {
+        if CommandLine.arguments.contains("--three-two") { NSApplication.shared.setActivationPolicy(.prohibited); try threeTwo(); return }
+        if CommandLine.arguments.contains("--page-frames") { NSApplication.shared.setActivationPolicy(.prohibited); try pageFrames32(); return }
         if CommandLine.arguments.contains("--status-loop") { statusLoop(); return }
         if CommandLine.arguments.contains("--prepare-update") || CommandLine.arguments.contains("--background") || CommandLine.arguments.contains("--test-login-register") { App.main(); return }
         if CommandLine.arguments.contains("--status-buttons") { NSApplication.shared.setActivationPolicy(.prohibited); try actualStatusButtons(); return }
@@ -203,6 +205,7 @@ struct FlagGallery: View {
         verifyLargeWidgets()
         try writeIndex()
         try threeOne()
+        try threeTwo()
         print("Rendered synthetic SwiftUI states at 2x")
     }
 }

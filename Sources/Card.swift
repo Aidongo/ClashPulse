@@ -7,6 +7,7 @@ struct Card: View {
     let family: SizeClass
     var mono = false
     var preview = false
+    var placeholder = false
     private var large: Bool { family == .large }
     private var small: Bool { family == .small }
     private var sub: Color { mono ? .white.opacity(0.74) : Ink.sub }
@@ -21,6 +22,11 @@ struct Card: View {
     }
 
     var body: some View {
+        if placeholder {
+            WidgetPlaceholder(family:family)
+        } else { content }
+    }
+    private var content: some View {
         GeometryReader { g in
             let w = Double(g.size.width), h = Double(g.size.height)
             let inset = min(18,w*0.11)
@@ -138,6 +144,28 @@ struct Card: View {
                 }
             }
         }
+    }
+}
+
+struct WidgetPlaceholder: View {
+    let family: SizeClass
+    var body: some View {
+        VStack(alignment:.leading,spacing:family == .medium ? 7 : 14) {
+            Text("Clash Pulse").face(12,.medium,Ink.sub)
+            RoundedRectangle(cornerRadius:4).fill(Ink.line).frame(width:100,height:26)
+            Spacer(minLength:8)
+            Rectangle().fill(Ink.line).frame(height:1)
+            if family != .small {
+                ForEach(0..<(family == .medium ? 2 : 3),id:\.self) { _ in
+                    HStack(spacing:10) {
+                        Circle().fill(Ink.line).frame(width:18,height:18)
+                        RoundedRectangle(cornerRadius:3).fill(Ink.line).frame(width:88,height:10)
+                        Spacer(minLength:0)
+                    }
+                }
+            }
+        }.padding(family == .medium ? 12 : 18).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+            .clipped().accessibilityElement(children:.ignore).accessibilityLabel("Clash Pulse，正在加载")
     }
 }
 

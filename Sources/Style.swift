@@ -7,6 +7,10 @@ extension Color {
     }
 }
 enum Motion {
+    static func page(reduced: Bool) -> Animation {
+        reduced ? .easeOut(duration:0.24) : .timingCurve(0.32,0.72,0,1,duration:0.36)
+    }
+    static func offset(direction: Int, reduced: Bool) -> Double { reduced ? 0 : Double(direction)*56 }
     static func transition(reduced: Bool) -> Animation? {
         reduced ? nil : .easeInOut(duration:0.12)
     }
@@ -47,17 +51,52 @@ struct GroupGlyph: View {
 }
 
 struct PulseToggle: ToggleStyle {
+    var showsLabel = true
+
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             HStack {
-                configuration.label
-                Spacer(minLength:8)
+                if showsLabel {
+                    configuration.label
+                    Spacer(minLength:8)
+                }
                 Capsule().fill(configuration.isOn ? Ink.purple : Color.white.opacity(0.13))
-                    .frame(width:30,height:18).overlay(alignment:configuration.isOn ? .trailing : .leading) {
+                    .frame(width:30,height:18)
+                    .measureColumn(showsLabel ? "panel:toggle" : "details:toggle")
+                    .overlay(alignment:configuration.isOn ? .trailing : .leading) {
                         Circle().fill(.white).frame(width:14,height:14).padding(2)
                     }
             }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityValue(configuration.isOn ? "开" : "关")
+    }
+}
+
+// Only adjacent discs may overlap. Keep both sides of a direct icon clear.
+struct ExitIcons: View {
+    let codes: [String?]
+    let overlap: CGFloat
+    let columnKey: String
+    var outlined = false
+
+    private func spacing(before index: Int) -> CGFloat {
+        guard index > 0 else { return 0 }
+        return codes[index] == direct || codes[index-1] == direct ? 4 : -overlap
+    }
+    var body: some View {
+        HStack(spacing:0) {
+            ForEach(codes.indices,id:\.self) { index in
+                Group {
+                    if let code = codes[index] {
+                        Flag(code:code,size:16)
+                            .background { if outlined && code != direct { Circle().fill(Ink.bg).padding(-1) } }
+                    } else {
+                        Image(systemName:"questionmark.circle.fill").face(16).background(Ink.bg,in:Circle())
+                    }
+                }.frame(width:16,height:16)
+                    .measureColumn(columnKey+":icon:\(index)")
+                    .padding(.leading,spacing(before:index))
+            }
+        }.fixedSize()
     }
 }
 

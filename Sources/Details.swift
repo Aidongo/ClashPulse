@@ -128,58 +128,9 @@ struct DetailRow: View {
     }
 }
 
-struct AddWatch: View {
-    @ObservedObject var model: Monitor
-    var body: some View {
-        let items = model.candidates
-        VStack(spacing:0) {
-            HStack(spacing:9) {
-                Image(systemName:"magnifyingglass").foregroundColor(Ink.sub)
-                ZStack(alignment:.leading) {
-                    if model.search.isEmpty { Text("添加域名或应用").face(14) }
-                    QueryInput(model:model).frame(height:20)
-                }
-            }.padding(.horizontal,16).frame(height:42)
-            Rectangle().fill(Ink.line).frame(height:1)
-            Button { model.newGroup() } label: {
-                HStack(spacing:8) { GroupGlyph().frame(width:18,height:18); Text("新建组") }.face(13.5,.medium,Ink.main)
-                    .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,16).frame(height:32)
-            }.accessibilityLabel("新建组")
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing:0) {
-                        ForEach(Array(items.enumerated()),id:\.element.id) { i,item in
-                            let added = model.contains(item.id)
-                            let title = model.traffic.title(item.id)
-                            Button { model.add(item.id) } label: {
-                                HStack(spacing:10) {
-                                    if item.id.host != nil { Flag(code:"") }
-                                    else { AppIcon(name:title,path:model.traffic.icons[item.id.name],size:18) }
-                                    Text(title).face(13.5,.medium,Ink.main).help(title)
-                                    Spacer()
-                                    if let node = item.node { Flag(code:model.evidence.region(node)) }
-                                    if added { Text("已关注").face(12) }
-                                    else if model.cursor == i { Image(systemName:"return").face(11) }
-                                }.padding(.horizontal,10).frame(height:36)
-                                    .background(model.cursor == i ? Ink.line : .clear,in:RoundedRectangle(cornerRadius:7))
-                                    .contentShape(Rectangle())
-                            }.disabled(added)
-                        }
-                    }
-                    .id(model.search)
-                    if items.isEmpty { Text("没有匹配").face().padding(.top,12) }
-                }.frame(height:144).scrollIndicators(.never)
-                    .onChange(of:model.cursor) {
-                        if items.indices.contains(model.cursor) { proxy.scrollTo(items[model.cursor].id) }
-                    }
-            }.padding(6)
-        }.frame(width:316).panel(11)
-    }
-}
-
 // Observe marked text as well as committed edits. SwiftUI's TextField binding
 // only receives the latter for some input methods.
-private struct QueryInput: NSViewRepresentable {
+struct QueryInput: NSViewRepresentable {
     let model: Monitor
     final class Editor: NSTextView {
         weak var model: Monitor?
@@ -187,13 +138,13 @@ private struct QueryInput: NSViewRepresentable {
             super.viewDidMoveToWindow()
             guard let window else { return }
             DispatchQueue.main.async { [weak self, weak window] in
-                guard let self, let window, self.window === window else { return }
+                guard let self, let window, self.window === window, self.model?.page.isSearch == true else { return }
                 window.makeFirstResponder(self)
                 self.setSelectedRange(NSRange(location:self.string.utf16.count,length:0))
             }
         }
         func publish() {
-            guard let model, model.search != string else { return }
+            guard let model, model.page.isSearch, model.search != string else { return }
             model.cursor = 0
             model.search = string
         }
@@ -228,7 +179,7 @@ private struct QueryInput: NSViewRepresentable {
         editor.textContainer?.containerSize = NSSize(width:100000,height:20)
         editor.isHorizontallyResizable = true
         editor.isVerticallyResizable = false
-        editor.setAccessibilityLabel("添加域名或应用")
+        editor.setAccessibilityLabel(model.page == .add ? "应用或域名" : "加入成员搜索")
         view.documentView = editor
         return view
     }
